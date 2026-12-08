@@ -202,6 +202,10 @@ private struct TerminalBottomBar: View {
     @State private var draft = ""
     @State private var sending = false
     @State private var confirmInterrupt = false
+    @State private var dictation = Dictation()
+    /// What was in the box when the current recording began; speech is added after it.
+    @State private var dictationBase = ""
+    @AppStorage("composeAlwaysMic") private var alwaysMic = false
     @FocusState private var composeFocused: Bool
 
     var body: some View {
@@ -232,6 +236,28 @@ private struct TerminalBottomBar: View {
         }
         .animation(.smooth(duration: 0.25), value: composing)
         .animation(.smooth(duration: 0.25), value: controller.keyboardVisible)
+        .onChange(of: dictation.text) { _, spoken in
+            guard !spoken.isEmpty else { return }
+            draft = dictationBase.isEmpty ? spoken : dictationBase + " " + spoken
+        }
+        .onChange(of: dictation.error) { _, message in
+            if let message { store.toast("Dictation", body: message, level: "error") }
+        }
+        .onDisappear { dictation.cancel() }
+    }
+
+    private func startDictation() {
+        dictationBase = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        composeFocused = false
+        composing = true
+        dictation.start()
+    }
+
+    private func micButton() -> some View {
+        glassIcon(dictation.recording ? "stop.fill" : "mic", label: dictation.recording ? "Stop dictation" : "Dictate",
+                  tint: dictation.recording ? HC.blocked : nil) {
+            if dictation.recording { dictation.stop() } else { startDictation() }
+        }
     }
 
     // Keyboard hidden: big friendly actions. Interrupt sits on the far left,
@@ -244,8 +270,7 @@ private struct TerminalBottomBar: View {
             }
             if isAgent {
                 Button {
-                    composing = true
-                    composeFocused = true
+                    if alwaysMic { startDictation() } else { composing = true; composeFocused = true }
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "text.bubble")
@@ -270,6 +295,7 @@ private struct TerminalBottomBar: View {
                     glassText(r.key, label: r.label) { controller.send(r.key) }
                 }
             }
+            micButton()
             glassText("esc", label: "Escape") { controller.send([0x1b]) }
             glassIcon("return", label: "Enter") { controller.send([0x0d]) }
         }
@@ -290,7 +316,7 @@ private struct TerminalBottomBar: View {
 
     private func composeBar(isAgent: Bool) -> some View {
         HStack(spacing: 8) {
-            glassIcon("xmark", label: "Close") { composing = false; composeFocused = false }
+            glassIcon("xmark", label: "Close") { dictation.cancel(); composing = false; composeFocused = false }
             TextField(isAgent ? "Message \(store.displayName(of: address))" : "Command", text: $draft, axis: .vertical)
                 .font(HF.ui(15.5))
                 .lineLimit(1...5)
@@ -301,6 +327,7 @@ private struct TerminalBottomBar: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .glassEffect(.regular, in: .rect(cornerRadius: 22))
+            micButton()
             Button(action: submit) {
                 Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).frame(width: 44, height: 44)
             }
@@ -318,6 +345,7 @@ private struct TerminalBottomBar: View {
     private func submit() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }
+        dictation.cancel()
         let isAgent = store.terminals[address]?.statusWord != nil
         sending = true
         Task {

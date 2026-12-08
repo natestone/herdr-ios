@@ -53,6 +53,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSLocalNetworkUsageDescription: "Herdr connects to your machines over SSH on your network."
+        NSMicrophoneUsageDescription: "Herdr listens when you tap the mic, to turn what you say into a prompt."
+        NSSpeechRecognitionUsageDescription: "Herdr turns what you say into text for the prompt box."
         UIAppFonts: [Geist-Regular.ttf, Geist-Medium.ttf, Geist-SemiBold.ttf, Geist-Bold.ttf, Geist-Italic.ttf, Geist-SemiBoldItalic.ttf, JetBrainsMono-Variable.ttf, JetBrainsMono-Italic-Variable.ttf, SymbolsNerdFont-Regular.ttf]
         ITSAppUsesNonExemptEncryption: false
     preBuildScripts:

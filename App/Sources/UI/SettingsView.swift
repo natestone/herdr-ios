@@ -8,6 +8,9 @@ struct SettingsView: View {
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("terminalFontSize") private var fontSize = 13.0
     @AppStorage("terminalAlwaysFit") private var alwaysFit = false
+    @AppStorage("terminalScrollSpeed") private var scrollSpeed = 2.0
+    @AppStorage("terminalTapOpensKeyboard") private var tapOpensKeyboard = false
+    @AppStorage("composeAlwaysMic") private var alwaysMic = false
     @State private var editing: MachineConfig?
     @State private var confirmForget: MachineConfig?
 
@@ -87,6 +90,20 @@ struct SettingsView: View {
                 }
 
                 ModSettingsView()
+
+                Section("Terminal input") {
+                    Stepper(value: $scrollSpeed, in: 1...8, step: 1) {
+                        HStack {
+                            Text("Scroll speed")
+                            Spacer()
+                            Text("\(Int(scrollSpeed))×").foregroundStyle(HC.muted).monospacedDigit()
+                        }
+                    }
+                    Toggle("Tap a terminal to open the keyboard", isOn: $tapOpensKeyboard)
+                    Toggle("Start prompts with the mic", isOn: $alwaysMic)
+                    Text("Scroll speed is how far a drag scrolls in full-screen programs such as Claude Code. With tap turned off, the keyboard only opens from the keyboard button. With the mic turned on, tapping Send prompt starts dictation instead of opening the keyboard.")
+                        .font(HF.ui(12.5)).foregroundStyle(HC.dim)
+                }
 
                 Section("About") {
                     LabeledContent("Herdr for iOS", value: appVersion)
