@@ -105,6 +105,35 @@ final class CitadelTransport: ByteTransport, @unchecked Sendable {
         cb?(err)
     }
 
+    /// Logs in once with a password and adds `publicKey` to the account's
+    /// authorized_keys (unless it is already there), so later connections use
+    /// the key. The host key is pinned as on any first connection.
+    static func installKey(host: String, port: Int, user: String, password: String, publicKey: String) async throws {
+        let client: SSHClient
+        do {
+            client = try await SSHClient.connect(
+                host: host, port: port, authenticationMethod: .passwordBased(username: user, password: password),
+                hostKeyValidator: .custom(HostKeys.Validator(host: host, port: port)),
+                reconnect: .never, connectTimeout: .seconds(12))
+        } catch {
+            let e = friendly(error, host: host, user: user)
+            if let h = e as? HerdrError, h.kind == "auth" {
+                throw HerdrError(code: -1, kind: "auth", message: "\(host) didn't accept that password for \(user)",
+                                 hint: "check the password, and that the machine allows password logins over SSH")
+            }
+            throw e
+        }
+        defer { Task.detached { try? await client.close() } }
+        // The key is base64 plus a fixed comment, so single quotes are safe.
+        let line = "mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && "
+            + "{ grep -qxF '\(publicKey)' ~/.ssh/authorized_keys || echo '\(publicKey)' >> ~/.ssh/authorized_keys; }"
+        do {
+            _ = try await client.executeCommand(line)
+        } catch {
+            throw HerdrError(code: -1, kind: "ssh", message: "Logged in, but couldn't save the key on \(host)", hint: String(describing: error))
+        }
+    }
+
     /// SSH failures in words a person can act on.
     static func friendly(_ error: Error, host: String, user: String) -> Error {
         if error is HostKeys.Mismatch { return error }
