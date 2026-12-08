@@ -121,9 +121,14 @@ final class TerminalController: NSObject, TerminalViewDelegate {
     @ObservationIgnored private var viewportIfLoaded: TerminalViewport?
     @ObservationIgnored private var lastDark: Bool?
 
-    init(address: String, fontSize: CGFloat) {
+    /// Settings → "Fit terminals to this screen": every terminal is resized to
+    /// the phone's grid as soon as it is live, instead of mirroring the desktop.
+    @ObservationIgnored var alwaysFit: Bool
+
+    init(address: String, fontSize: CGFloat, alwaysFit: Bool = false) {
         self.address = address
         self.fontSize = fontSize
+        self.alwaysFit = alwaysFit
         super.init()
     }
 
@@ -132,6 +137,8 @@ final class TerminalController: NSObject, TerminalViewDelegate {
         if let v = viewportIfLoaded { return v }
         let v = TerminalViewport(fontSize: fontSize)
         v.term.terminalDelegate = self
+        v.onLayout = { [weak self] in self?.refit() }
+        v.onScrollKey = { [weak self] up in self?.arrow(up ? "A" : "B") }
         viewportIfLoaded = v
         installObservers()
         return v
@@ -197,6 +204,7 @@ final class TerminalController: NSObject, TerminalViewDelegate {
         if AppStore.isDemo {
             feed(Data(DemoData.screen(for: address, record: rec)))
             phase = .live
+            refit()
             return
         }
         #endif
@@ -242,6 +250,7 @@ final class TerminalController: NSObject, TerminalViewDelegate {
         if !fitToPhone, s.record.raw["cols"].int != nil, (rc, rr) != gridSize { setGrid(cols: rc, rows: rr) }
         s.focus(UIApplication.shared.applicationState == .active)
         phase = .live
+        refit()
     }
 
     private func closed(_ reason: JSONValue) {
@@ -304,6 +313,33 @@ final class TerminalController: NSObject, TerminalViewDelegate {
             setGrid(cols: r.cols, rows: r.rows)
             stream?.resize(cols: r.cols, rows: r.rows)
         }
+    }
+
+    func setAlwaysFit(_ on: Bool) {
+        guard on != alwaysFit else { return }
+        alwaysFit = on
+        if phase == .live { setFitToPhone(on) }
+    }
+
+    /// Keeps a fitted terminal on the phone's grid: turns fit on when the
+    /// setting asks for it, and follows rotation, split view and font changes.
+    private func refit() {
+        guard active, phase == .live, let v = viewportIfLoaded, v.bounds.width > 0 else { return }
+        if alwaysFit && !fitToPhone { setFitToPhone(true); return }
+        guard fitToPhone else { return }
+        let g = phoneGrid()
+        guard g != gridSize else { return }
+        setGrid(cols: g.cols, rows: g.rows)
+        stream?.resize(cols: g.cols, rows: g.rows)
+    }
+
+    /// Settings → Terminal text, applied to an open terminal.
+    func setFontSize(_ size: CGFloat) {
+        guard size != fontSize else { return }
+        fontSize = size
+        guard let v = viewportIfLoaded else { return }
+        v.setFontSize(size)
+        refit()
     }
 
     private func phoneGrid() -> (cols: Int, rows: Int) {
@@ -473,7 +509,12 @@ final class ObserverBag {
 final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
     let term: TerminalView
     private(set) var cell = CGSize(width: 8, height: 17)
-    private let fontSize: CGFloat
+    private var fontSize: CGFloat
+    /// Bounds changed (rotation, split view): the controller may re-fit the grid.
+    var onLayout: (() -> Void)?
+    /// A one-finger drag in a full-screen program without mouse support: true = up.
+    var onScrollKey: ((Bool) -> Void)? { didSet { wheel.onKey = onScrollKey } }
+    private let wheel = WheelScroller()
     private var cols = 0, rows = 0
     private var userZoomed = false
     private var fitMode = false
@@ -495,21 +536,15 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
         backgroundColor = .herdr("background")
         clipsToBounds = true
 
-        let f = HF.terminalFonts(size: fontSize)
-        term.setFonts(normal: f.normal, bold: f.bold, italic: f.italic, boldItalic: f.boldItalic)
+        applyFont()
         term.inputAccessoryView = nil
         term.optionAsMetaKey = true
         term.allowMouseReporting = true
         term.keyboardAppearance = .default
         term.showsVerticalScrollIndicator = true
         term.changeScrollback(5000)
-        // Measure the cell from SwiftTerm itself (it snaps to the pixel grid).
-        let t = term.getTerminal()
-        let opt = term.getOptimalFrameSize()
-        if t.cols > 0, t.rows > 0, opt.width > 0 {
-            cell = CGSize(width: opt.width / CGFloat(t.cols), height: opt.height / CGFloat(t.rows))
-        }
         addSubview(term)
+        wheel.install(on: self)
         applyTheme(dark: traitCollection.userInterfaceStyle != .light)
     }
 
@@ -533,6 +568,25 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
         term.setNeedsDisplay(term.bounds)
     }
 
+    private func applyFont() {
+        let f = HF.terminalFonts(size: fontSize)
+        term.setFonts(normal: f.normal, bold: f.bold, italic: f.italic, boldItalic: f.boldItalic)
+        // Measure the cell from SwiftTerm itself (it snaps to the pixel grid).
+        let t = term.getTerminal()
+        let opt = term.getOptimalFrameSize()
+        if t.cols > 0, t.rows > 0, opt.width > 0 {
+            cell = CGSize(width: opt.width / CGFloat(t.cols), height: opt.height / CGFloat(t.rows))
+        }
+    }
+
+    func setFontSize(_ size: CGFloat) {
+        guard size != fontSize else { return }
+        fontSize = size
+        applyFont()
+        userZoomed = false
+        layoutGrid()
+    }
+
     func setGrid(cols: Int, rows: Int, fitMode: Bool) {
         guard cols > 0, rows > 0 else { return }
         let changed = cols != self.cols || rows != self.rows || fitMode != self.fitMode
@@ -540,6 +594,11 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
         if fitMode != self.fitMode { userZoomed = false }
         self.fitMode = fitMode
         guard changed else { return }
+        layoutGrid()
+    }
+
+    private func layoutGrid() {
+        guard cols > 0, rows > 0 else { return }
         let z = zoomScale
         zoomScale = 1
         // +0.5pt slack so floor(size / cell) lands exactly on cols x rows.
@@ -577,6 +636,7 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
         if widthChanged && !userZoomed { zoomScale = defaultZoom; updateRenderScale() }
         centerContent()
         scrollCaretIntoView()
+        onLayout?()
     }
 
     /// Keep the cursor row visible (keyboard up, typing while zoomed).
@@ -616,6 +676,74 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
         userZoomed = false
         setZoomScale(defaultZoom, animated: true)
         updateRenderScale()
+    }
+}
+
+// MARK: Drag to scroll
+
+/// A full-screen program (Claude Code, vim, less) keeps no scrollback in the
+/// emulator, so a drag has nothing to scroll; SwiftTerm would report it as a
+/// mouse drag, which the program takes as a text selection. This turns a
+/// one-finger vertical drag into what a desktop wheel sends: wheel events when
+/// the program asked for the mouse, arrow keys otherwise. A shell's own
+/// scrollback still scrolls natively, and two fingers still pan a zoomed view.
+final class WheelScroller: NSObject, UIGestureRecognizerDelegate {
+    private weak var viewport: TerminalViewport?
+    private var remainder: CGFloat = 0
+    var onKey: ((Bool) -> Void)?
+
+    func install(on viewport: TerminalViewport) {
+        self.viewport = viewport
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        viewport.term.addGestureRecognizer(pan)
+    }
+
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard let viewport, let pan = g as? UIPanGestureRecognizer else { return false }
+        let t = viewport.term.getTerminal()
+        guard t.mouseMode != .off || t.isCurrentBufferAlternate else { return false }
+        let v = pan.velocity(in: viewport.term)
+        return abs(v.y) > abs(v.x)
+    }
+
+    /// Every other pan on the terminal (SwiftTerm's mouse drag, both scroll
+    /// views) waits for this one to decline.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        other is UIPanGestureRecognizer
+    }
+
+    @objc private func panned(_ g: UIPanGestureRecognizer) {
+        guard let viewport else { return }
+        let term = viewport.term
+        switch g.state {
+        case .began:
+            remainder = 0
+            g.setTranslation(.zero, in: term)
+        case .changed:
+            remainder += g.translation(in: term).y
+            g.setTranslation(.zero, in: term)
+            let step = max(viewport.cell.height, 8)
+            let lines = Int(remainder / step)
+            guard lines != 0 else { return }
+            remainder -= CGFloat(lines) * step
+            let t = term.getTerminal()
+            let up = lines > 0      // finger moves down: show earlier output
+            let p = g.location(in: term)
+            let col = min(max(Int(p.x / max(viewport.cell.width, 1)), 0), max(t.cols - 1, 0))
+            let row = min(max(Int(p.y / step), 0), max(t.rows - 1, 0))
+            for _ in 0..<min(abs(lines), 12) {
+                if t.mouseMode != .off {
+                    let flags = t.encodeButton(button: up ? 4 : 5, release: false, shift: false, meta: false, control: false)
+                    t.sendEvent(buttonFlags: flags, x: col, y: row)
+                } else {
+                    onKey?(up)
+                }
+            }
+        default:
+            break
+        }
     }
 }
 
