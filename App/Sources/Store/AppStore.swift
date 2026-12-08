@@ -42,6 +42,14 @@ struct AgentRow: Identifiable, Hashable {
 final class AppStore {
     // MARK: Connection
     var machines: [MachineConfig] = [] { didSet { persistMachines() } }
+    #if DEBUG
+    /// Demo fleet only: machines that are never written to disk.
+    var demoMachines: [MachineConfig] {
+        get { machines }
+        set { demoOnly = true; machines = newValue }
+    }
+    @ObservationIgnored private var demoOnly = false
+    #endif
     var activeMachineID: UUID? { didSet { persistMachines() } }
     var phase: ConnectionPhase = .idle
     var hello: HelloInfo?
@@ -98,8 +106,15 @@ final class AppStore {
     @ObservationIgnored private var cachedPublicKey: String?
     private let defaults = UserDefaults.standard
 
-    init() {
+    /// Set when a `Fleet` runs one store per machine: the machine this store
+    /// stays on. A pinned store never switches machines; asking it to connect
+    /// to another one is handed to the fleet through `fleetRedirect`.
+    @ObservationIgnored var pinnedID: UUID?
+    @ObservationIgnored var fleetRedirect: ((MachineConfig) -> Void)?
+
+    init(pinnedTo machine: UUID? = nil) {
         loadMachines()
+        if let machine { pinnedID = machine; activeMachineID = machine }
         loadMachineState()
         #if DEBUG
         if ProcessInfo.processInfo.environment["HERDR_DEBUG_AUTOCONNECT"] == "1", let m = currentMachine() {
@@ -150,6 +165,10 @@ final class AppStore {
 
     func connect(to machine: MachineConfig) {
         if !machines.contains(where: { $0.id == machine.id }) { machines.append(machine) }
+        if let pinnedID, machine.id != pinnedID, let fleetRedirect {
+            fleetRedirect(machine)
+            return
+        }
         if activeMachineID != machine.id {
             dropConnection(phase: .idle)
             flushAttentionSave()
@@ -179,6 +198,17 @@ final class AppStore {
         if let i = machines.firstIndex(where: { $0.id == m.id }) { machines[i] = m } else { machines.append(m) }
         if let password { KeyStore.setPassword(password, for: m.id) }
         if activeMachineID == nil { activeMachineID = m.id }
+        applyChange(from: old, to: m)
+    }
+
+    /// The fleet's copy of the machine list changed in another store.
+    func fleetUpdate(machines new: [MachineConfig]) {
+        let old = machines.first { $0.id == activeMachineID }
+        if machines != new { machines = new }
+        if let mine = new.first(where: { $0.id == activeMachineID }) { applyChange(from: old, to: mine) }
+    }
+
+    private func applyChange(from old: MachineConfig?, to m: MachineConfig) {
         // Changed where/how we connect: reconnect with the new settings.
         guard m.id == activeMachineID, let old, old != m, wantConnected else { return }
         if (old.host, old.port, old.user) != (m.host, m.port, m.user) {
@@ -198,8 +228,11 @@ final class AppStore {
             disconnect()
             saveAttentionTask?.cancel(); saveAttentionTask = nil
             clearLiveState()
-            activeMachineID = machines.first { $0.id != id }?.id
-            loadMachineState()
+            // A pinned store is dropped by the fleet instead of moving to another machine.
+            if pinnedID == nil {
+                activeMachineID = machines.first { $0.id != id }?.id
+                loadMachineState()
+            }
         }
         machines.removeAll { $0.id == id }
         KeyStore.setPassword(nil, for: id)
@@ -835,8 +868,12 @@ final class AppStore {
     // MARK: Persistence
 
     private func persistMachines() {
+        #if DEBUG
+        if demoOnly { return }
+        #endif
         if let d = try? JSONEncoder().encode(machines) { defaults.set(d, forKey: "machines") }
-        defaults.set(activeMachineID?.uuidString, forKey: "activeMachine")
+        // With a fleet, the fleet records which machine is on screen.
+        if pinnedID == nil { defaults.set(activeMachineID?.uuidString, forKey: "activeMachine") }
     }
 
     private func loadMachines() {
