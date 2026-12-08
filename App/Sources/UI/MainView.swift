@@ -112,12 +112,17 @@ struct MainView: View {
 }
 
 struct RouteView: View {
+    @Environment(AppStore.self) private var store
     var route: Route
     var body: some View {
-        switch route {
-        case .space(let id): SpaceView(spaceID: id)
-        case .terminal(let a): AgentScreen(address: a)
+        Group {
+            switch route {
+            case .space(let id): SpaceView(spaceID: id)
+            case .terminal(let a): AgentScreen(address: a)
+            }
         }
+        // Again once the layout arrives, since a route can be on screen before its space is known.
+        .task(id: store.spaces.count) { RecentSpaces.shared.note(route, on: store) }
     }
 }
 
@@ -168,16 +173,80 @@ private struct DetailKey: Hashable { var machine: ObjectIdentifier; var route: R
 
 private struct EmptyDetail: View {
     @Environment(Navigator.self) private var nav
+    @Environment(Fleet.self) private var fleet
+
     var body: some View {
+        let recents = recents
         VStack(spacing: 14) {
             Image("HerdrMark").resizable().frame(width: 52, height: 52).clipShape(.rect(cornerRadius: 12)).opacity(0.9)
-            Text("Pick an agent or a space").font(HF.ui(17, .medium)).foregroundStyle(HC.muted)
+            Text(recents.isEmpty ? "Pick an agent or a space" : "Jump back in").font(HF.ui(17, .medium)).foregroundStyle(HC.muted)
+            if !recents.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(recents, id: \.entry) { r in
+                        Button { open(r) } label: {
+                            HStack(spacing: 12) {
+                                SpaceBadge(name: r.entry.name, colorKey: SpaceBadge.colorKey(for: r.spaceID ?? r.entry.space), size: 26)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(r.entry.name).font(HF.ui(15.5, .medium)).foregroundStyle(HC.fg).lineLimit(1)
+                                    Text(subtitle(r)).font(HF.ui(12.5)).foregroundStyle(HC.dim).lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                if r.spaceID == nil, case .connecting = r.store.phase { ProgressView().controlSize(.small) }
+                                else { Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(HC.dim) }
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 54)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .herdrCard()
+                        .disabled(r.spaceID == nil)
+                        .opacity(r.spaceID == nil ? 0.55 : 1)
+                    }
+                }
+                .frame(maxWidth: 360)
+                .padding(.vertical, 4)
+            }
             Button { nav.showNewAgent = true } label: { Label("New agent", systemImage: "plus") }
                 .buttonStyle(.glass)
                 .font(HF.ui(15, .medium))
         }
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(HC.canvas)
+    }
+
+    private struct Recent {
+        var entry: RecentSpaces.Entry
+        var store: AppStore
+        /// The space as it is on the machine now; nil while it isn't connected or the space is gone.
+        var spaceID: String?
+    }
+
+    /// Recent spaces whose machine is still saved, newest first.
+    private var recents: [Recent] {
+        RecentSpaces.shared.entries.compactMap { e in
+            guard let store = fleet.stores.first(where: { $0.pinnedID == e.machine }) else { return nil }
+            let space = store.spaces.first { $0.id == e.space && $0.folder == e.folder } ?? store.spaces.first { $0.folder == e.folder }
+            return Recent(entry: e, store: store, spaceID: space?.id)
+        }
+    }
+
+    private func subtitle(_ r: Recent) -> String {
+        let place = fleet.stores.count > 1 ? r.store.machineTitle + " · " : ""
+        if r.spaceID != nil { return place + r.store.tildePath(r.entry.folder) }
+        switch r.store.phase {
+        case .connected: return place + "No longer open"
+        case .connecting: return place + "Connecting…"
+        default: return place + "Not connected"
+        }
+    }
+
+    private func open(_ r: Recent) {
+        guard let id = r.spaceID else { return }
+        fleet.activate(r.store)
+        nav.use(r.store)
+        nav.open(.space(id))
     }
 }
 
