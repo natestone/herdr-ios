@@ -45,6 +45,7 @@ final class Navigator {
 
 struct MainView: View {
     @Environment(AppStore.self) private var store
+    @Environment(Fleet.self) private var fleet
     @Environment(\.horizontalSizeClass) private var hsc
     @State private var nav = Navigator()
 
@@ -68,7 +69,9 @@ struct MainView: View {
             else if !nav.split, let sel = nav.selection, nav.path.isEmpty { nav.path = [sel] }
         }
         .sheet(isPresented: $nav.showNewAgent) {
-            NewAgentSheet(initialSpace: nav.newAgentSpace) { addr in
+            NewAgentSheet(initialSpace: nav.newAgentSpace) { machine, addr in
+                fleet.activate(machine)
+                nav.use(machine)
                 nav.openNew(terminal: addr)
             }
         }

@@ -3,10 +3,16 @@ import HerdrKit
 
 /// Start an agent (or shell): pick program, where, optional first task.
 struct NewAgentSheet: View {
-    @Environment(AppStore.self) private var store
+    @Environment(AppStore.self) private var current
+    @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
     var initialSpace: String?
-    var onCreated: (String) -> Void
+    /// The machine it was started on, and the new terminal's address there.
+    var onCreated: (AppStore, String) -> Void
+
+    /// The machine picked with the chips; nil until one is tapped, meaning the one on screen.
+    @State private var machine: ObjectIdentifier?
+    @State private var browsing = false
 
     @State private var program = "claude"
     @State private var target: Target = .newFolder
@@ -22,10 +28,19 @@ struct NewAgentSheet: View {
 
     private static let featured = ["claude", "codex", "shell"]
 
+    /// The machine the agent will start on.
+    private var store: AppStore {
+        fleet.stores.first { $0.fleetKey == machine } ?? current
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if fleet.stores.count > 1 {
+                        SectionLabel(title: "Machine")
+                        machineChips
+                    }
                     SectionLabel(title: "Program")
                     programGrid
                     SectionLabel(title: "Where")
@@ -52,6 +67,12 @@ struct NewAgentSheet: View {
             .background(HC.canvas)
             .navigationTitle("New agent")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $browsing) {
+                FolderBrowser(store: store, start: folder.trimmingCharacters(in: .whitespaces).isEmpty ? store.home : expand(folder)) { picked in
+                    folder = store.tildePath(picked)
+                    target = .newFolder
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     // Once Start is pressed the box is already starting it: no take-backs.
@@ -72,10 +93,46 @@ struct NewAgentSheet: View {
         .presentationDetents([.large])
         .interactiveDismissDisabled(busy)
         .presentationDragIndicator(.visible)
-        .onAppear {
-            if let s = initialSpace ?? store.selectedSpaceID, store.spaces.contains(where: { $0.id == s }) { target = .space(s) }
-            else if let s = store.spaces.first { target = .space(s.id) }
+        .onAppear { pickDefaultTarget(preferring: initialSpace) }
+    }
+
+    private func pickDefaultTarget(preferring space: String?) {
+        if let s = space ?? store.selectedSpaceID, store.spaces.contains(where: { $0.id == s }) { target = .space(s) }
+        else if let s = store.spaces.first { target = .space(s.id) }
+        else { target = .newFolder }
+    }
+
+    // MARK: Machine chips
+
+    private var machineChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(fleet.stores, id: \.fleetKey) { s in
+                    let sel = s === store
+                    Button {
+                        guard !sel else { return }
+                        machine = s.fleetKey
+                        folder = ""
+                        error = nil
+                        pickDefaultTarget(preferring: nil)
+                    } label: {
+                        HStack(spacing: 7) {
+                            ConnectionDot(phase: s.phase)
+                            Text(s.machineTitle).font(HF.ui(14, .medium)).foregroundStyle(HC.fg).lineLimit(1)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 38)
+                        .background(sel ? HC.selected : HC.background, in: .capsule)
+                        .overlay(Capsule().strokeBorder(sel ? HC.accent : HC.border, lineWidth: sel ? 1.5 : 1))
+                        .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(sel ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 1)
         }
+        .disabled(busy)
     }
 
     private var canStart: Bool {
@@ -167,15 +224,22 @@ struct NewAgentSheet: View {
             }
             .buttonStyle(.plain)
             if target == .newFolder {
-                TextField("~/projects/my-app", text: $folder)
-                    .font(HF.mono(14))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($focus, equals: .folder)
-                    .padding(12)
-                    .background(HC.canvas, in: .rect(cornerRadius: 8))
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
+                HStack(spacing: 8) {
+                    TextField("~/projects/my-app", text: $folder)
+                        .font(HF.mono(14))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($focus, equals: .folder)
+                        .padding(12)
+                        .background(HC.canvas, in: .rect(cornerRadius: 8))
+                    Button { focus = nil; browsing = true } label: {
+                        Label("Browse", systemImage: "folder").font(HF.ui(14, .medium))
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(store.phase != .connected)
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
             }
         }
         .herdrCard()
@@ -187,6 +251,7 @@ struct NewAgentSheet: View {
         let argv = ProgramCatalog.info(program)?.run
         let taskText = task.trimmingCharacters(in: .whitespacesAndNewlines)
         let t: String? = program == "shell" || taskText.isEmpty ? nil : taskText
+        let store = store      // the machine picked now, whatever happens to the chips later
         busy = true
         error = nil
         Task {
@@ -200,7 +265,7 @@ struct NewAgentSheet: View {
                 }
                 busy = false
                 dismiss()
-                if !addr.isEmpty { onCreated(addr) }
+                if !addr.isEmpty { onCreated(store, addr) }
             } catch {
                 busy = false
                 self.error = error.localizedDescription
@@ -214,5 +279,83 @@ struct NewAgentSheet: View {
         if p.hasPrefix("~/") { return store.home + p.dropFirst(1) }
         if !p.hasPrefix("/") { return store.home + "/" + p }
         return p
+    }
+}
+
+/// Walks the folders on a machine so a new space can be pointed at one.
+private struct FolderBrowser: View {
+    var store: AppStore
+    var start: String
+    var onPick: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var path = ""
+    @State private var folders: [String] = []
+    @State private var loading = true
+    @State private var error: String?
+    @State private var showHidden = false
+
+    var body: some View {
+        List {
+            Section {
+                if path != "/", !path.isEmpty {
+                    Button { load((path as NSString).deletingLastPathComponent) } label: {
+                        Label("Up one level", systemImage: "arrow.turn.left.up").foregroundStyle(HC.fg)
+                    }
+                }
+                ForEach(visible, id: \.self) { name in
+                    Button { load(path == "/" ? "/" + name : path + "/" + name) } label: {
+                        HStack {
+                            Label(name, systemImage: "folder").foregroundStyle(HC.fg)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(HC.dim)
+                        }
+                        .contentShape(.rect)
+                    }
+                }
+                if !loading, visible.isEmpty, error == nil {
+                    Text("No folders in here").foregroundStyle(HC.muted)
+                }
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(HC.blocked).font(HF.ui(13.5))
+                }
+            } header: {
+                Text(verbatim: path.isEmpty ? "…" : store.tildePath(path)).font(HF.mono(12.5)).textCase(nil)
+            }
+            Section {
+                Toggle("Show hidden folders", isOn: $showHidden)
+            }
+        }
+        .overlay { if loading { ProgressView() } }
+        .navigationTitle(store.machineTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Use this folder") { onPick(path); dismiss() }
+                    .disabled(path.isEmpty)
+            }
+        }
+        .task { if path.isEmpty { load(start) } }
+    }
+
+    private var visible: [String] { showHidden ? folders : folders.filter { !$0.hasPrefix(".") } }
+
+    private func load(_ target: String) {
+        loading = true
+        error = nil
+        Task {
+            defer { loading = false }
+            // Prints where it ended up, then one folder per line. -L so links to folders count.
+            let script = #"cd "$1" 2>/dev/null || cd "$HOME" || exit 1; pwd; ls -1ApL 2>/dev/null | grep '/$' || true"#
+            do {
+                let r = try await store.exec(argv: ["sh", "-c", script, "sh", target], cwd: nil, on: nil, timeout: 15, input: nil)
+                var lines = String(decoding: r.stdout, as: UTF8.self).split(separator: "\n").map(String.init)
+                guard r.code == 0, !lines.isEmpty else { error = "Couldn't read that folder."; return }
+                path = lines.removeFirst()
+                folders = lines.map { String($0.dropLast()) }
+                    .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 }
