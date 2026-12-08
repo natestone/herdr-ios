@@ -177,20 +177,9 @@ private struct NotifierSetup: View {
         error = nil
         let apns: [String: Any] = ["key_id": keyID, "team_id": teamID, "bundle_id": Bundle.main.bundleIdentifier ?? "",
                                    "key_path": "~/.config/herdr-ios/AuthKey.p8"]
-        let unit = """
-        [Unit]
-        Description=Herdr for iOS push notifications
-        After=network-online.target
-
-        [Service]
-        ExecStart=/usr/bin/env python3 %h/.config/herdr-ios/herdr-notify.py
-        Restart=always
-        RestartSec=5
-
-        [Install]
-        WantedBy=default.target
-
-        """
+        guard let service = Bundle.main.url(forResource: "install-service", withExtension: "sh").flatMap({ try? String(contentsOf: $0, encoding: .utf8) }) else {
+            error = "The service installer is missing from the app."; return
+        }
         Task {
             do {
                 step = "Key"
@@ -200,8 +189,8 @@ private struct NotifierSetup: View {
                 step = "Script"
                 try await put("herdr-notify.py", script, mode: "755")
                 step = "Service"
-                try await sh(#"mkdir -p "$HOME/.config/systemd/user" && cat > "$HOME/.config/systemd/user/herdr-notify.service""#, input: Data(unit.utf8))
-                try await sh(#"if systemctl --user show-environment >/dev/null 2>&1; then systemctl --user daemon-reload && systemctl --user enable herdr-notify >/dev/null 2>&1; systemctl --user restart herdr-notify; else pkill -f herdr-notify.py; nohup python3 "$HOME/.config/herdr-ios/herdr-notify.py" >"$HOME/.config/herdr-ios/notify.log" 2>&1 & fi"#)
+                // launchd on macOS, systemd on Linux, a background process otherwise.
+                try await sh(service)
                 step = "Test"
                 await Push.shared.upload(to: store, force: true)
                 try await sh(#"python3 "$HOME/.config/herdr-ios/herdr-notify.py" --test"#)

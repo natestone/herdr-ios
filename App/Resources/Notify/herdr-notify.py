@@ -11,7 +11,7 @@ Files (all under ~/.config/herdr-ios):
   devices/*.json {"token", "env": "sandbox"|"production", "name"}  (one per phone)
   notify.json    optional: {"on": ["blocked", "done"], "subagents": false}
 
-Usage: herdr-notify.py            run (systemd user service herdr-notify)
+Usage: herdr-notify.py            run (as a launchd agent or systemd user service)
        herdr-notify.py --test     send a test notification to every phone
 """
 import base64, glob, json, os, re, subprocess, sys, time
