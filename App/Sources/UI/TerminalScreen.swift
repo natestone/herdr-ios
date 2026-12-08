@@ -9,11 +9,14 @@ struct TerminalScreen: View {
     @Environment(AppStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @State private var controller: TerminalController
+    @AppStorage("terminalFontSize") private var fontSize = 13.0
+    @AppStorage("terminalAlwaysFit") private var alwaysFit = false
 
     init(address: String) {
         self.address = address
         let size = UserDefaults.standard.object(forKey: "terminalFontSize") as? Double ?? 13
-        _controller = State(initialValue: TerminalController(address: address, fontSize: CGFloat(size)))
+        let fit = UserDefaults.standard.bool(forKey: "terminalAlwaysFit")
+        _controller = State(initialValue: TerminalController(address: address, fontSize: CGFloat(size), alwaysFit: fit))
     }
 
     var body: some View {
@@ -23,6 +26,8 @@ struct TerminalScreen: View {
             .overlay(alignment: .top) { TerminalBanner(controller: controller) }
             .safeAreaInset(edge: .bottom, spacing: 0) { TerminalBottomBar(controller: controller, address: address) }
             .background { TerminalObservers(controller: controller, address: address) }
+            .onChange(of: fontSize) { _, v in controller.setFontSize(CGFloat(v)) }
+            .onChange(of: alwaysFit) { _, v in controller.setAlwaysFit(v) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { TerminalTitle(address: address) }
@@ -103,8 +108,11 @@ private struct TerminalMenu: View {
 
     var body: some View {
         Menu {
-            Toggle(isOn: Binding(get: { controller.fitToPhone }, set: { controller.setFitToPhone($0) })) {
-                Label("Fit to phone", systemImage: "iphone")
+            Toggle(isOn: Binding(get: { controller.fitToPhone }, set: {
+                if !$0 { controller.alwaysFit = false }   // this terminal only; the setting stays on
+                controller.setFitToPhone($0)
+            })) {
+                Label("Fit to this screen", systemImage: "iphone")
             }
             Button("Reset zoom", systemImage: "arrow.up.left.and.down.right.magnifyingglass") { controller.viewport.resetZoom() }
             Divider()

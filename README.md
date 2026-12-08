@@ -27,7 +27,7 @@ A native iPhone and iPad client for [herdr](https://herdr.dev). See which of you
   - finished turns fold behind "Worked for 5m 18s · 12 steps";
   - each tool call is one tappable line;
   - a blocked agent's dialog becomes buttons.
-- **Terminal.** The real terminal (SwiftTerm), mirroring the desktop size by default with pinch-to-zoom. A "Fit to phone" toggle resizes it to the phone instead. A glass key bar adds esc, ctrl, arrows and ^C, and a compose box sends whole prompts.
+- **Terminal.** The real terminal (SwiftTerm), mirroring the desktop size by default with pinch-to-zoom. "Fit to this screen" in a terminal's menu resizes it to the device instead, and a setting turns that on for every terminal, so text is always shown at your chosen size. In full-screen programs a drag scrolls, as a mouse wheel does on the desktop. A glass key bar adds esc, ctrl, arrows and ^C, and a compose box sends whole prompts.
 - **New agents.** Start Claude Code, Codex, a shell or any program from herdr's list, in an existing space or a new folder, with an optional first task.
 - **Notifications.** Get "OAuth needs you" (with the agent's question and options) or "Refactor finished", even when the app is closed; tap to open that agent. Your machine sends them straight to Apple, with no relay in between.
 - **Mods.** Your own herdr mods run on the phone. A small JavaScriptCore host implements the `herdr`, `gpui-kit` and `gpui-base` APIs they use and draws their element trees in SwiftUI. Their `exec` calls run on the box.

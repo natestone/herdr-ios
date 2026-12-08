@@ -7,6 +7,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("terminalFontSize") private var fontSize = 13.0
+    @AppStorage("terminalAlwaysFit") private var alwaysFit = false
     @State private var editing: MachineConfig?
     @State private var confirmForget: MachineConfig?
 
@@ -78,7 +79,10 @@ struct SettingsView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                     }
-                    Text("Terminals mirror the desktop's size and scale down to fit (min 7 pt). Pinch to zoom; use Fit to phone in a terminal's menu to resize the program instead.")
+                    Toggle("Fit terminals to this screen", isOn: $alwaysFit)
+                    Text(alwaysFit
+                         ? "Every terminal is resized to this screen, so text is always shown at the size above. The program is resized on your computer too while you look at it here, and gets its size back when you leave."
+                         : "Terminals keep the size they have on your computer and are shrunk to fit this screen, so text can look smaller than the size above. Pinch to zoom, or turn this on to always show text at that size.")
                         .font(HF.ui(12.5)).foregroundStyle(HC.dim)
                 }
 
