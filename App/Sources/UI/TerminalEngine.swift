@@ -759,8 +759,8 @@ final class WheelScroller: NSObject, UIGestureRecognizerDelegate {
             g.setTranslation(.zero, in: term)
             let row0 = max(viewport.cell.height, 8)
             // Settings → Scroll speed: lines sent per row of finger travel.
-            let speed = UserDefaults.standard.object(forKey: "terminalScrollSpeed") as? Double ?? 2
-            let step = row0 / CGFloat(min(max(speed, 1), 8))
+            let speed = UserDefaults.standard.object(forKey: "terminalScrollSpeed") as? Double ?? 1.5
+            let step = row0 / CGFloat(min(max(speed, 0.5), 8))
             let lines = Int(remainder / step)
             guard lines != 0 else { return }
             remainder -= CGFloat(lines) * step
