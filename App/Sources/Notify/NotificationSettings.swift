@@ -26,8 +26,16 @@ struct NotificationSection: View {
             } else if push.authorization == .notDetermined {
                 Button("Allow notifications") { Task { await push.requestIfNeeded(); await push.upload(to: store) } }
             }
+            // The sheet and the task hang off this one row. On the Section they
+            // would be applied to every row, and five copies of one sheet
+            // dismiss each other the moment it opens.
             Button(notifier == .running ? "Reinstall on \(store.machineTitle)…" : "Set up on \(store.machineTitle)…") { showSetup = true }
                 .disabled(store.phase != .connected)
+                .sheet(isPresented: $showSetup, onDismiss: { Task { await refresh() } }) { NotifierSetup() }
+                .task(id: store.phase) {
+                    await push.refreshAuthorization()
+                    if store.phase == .connected { await push.upload(to: store); await refresh() }
+                }
             if notifier == .running {
                 Button { test() } label: {
                     HStack { Text("Send a test notification"); if testing { Spacer(); ProgressView() } }
@@ -39,11 +47,6 @@ struct NotificationSection: View {
         } footer: {
             Text("\(store.machineTitle) sends the notifications: it pushes to Apple directly when an agent needs you or finishes, so they arrive even when Herdr is closed.")
         }
-        .task(id: store.phase) {
-            await push.refreshAuthorization()
-            if store.phase == .connected { await push.upload(to: store); await refresh() }
-        }
-        .sheet(isPresented: $showSetup, onDismiss: { Task { await refresh() } }) { NotifierSetup() }
     }
 
     private var permissionText: String {
