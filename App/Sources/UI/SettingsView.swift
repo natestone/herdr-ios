@@ -7,6 +7,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("terminalFontSize") private var fontSize = 13.0
+    @AppStorage("sidebarStyle") private var sidebarStyle = "over"
     @State private var editing: MachineConfig?
     @State private var confirmForget: MachineConfig?
 
@@ -64,6 +65,12 @@ struct SettingsView: View {
                         Text("Graphite (dark)").tag("dark")
                         Text("Paper (light)").tag("light")
                     }
+                    Picker("Sidebar", selection: $sidebarStyle) {
+                        Text("Over the terminal").tag("over")
+                        Text("Beside the terminal").tag("beside")
+                    }
+                    Text("On iPad and wide iPhones. Over keeps the terminal at full width and slides the sidebar on top of it; Beside splits the screen between them.")
+                        .font(HF.ui(12.5)).foregroundStyle(HC.dim)
                     VStack(alignment: .leading, spacing: 10) {
                         Stepper(value: $fontSize, in: 9...20, step: 1) {
                             HStack {

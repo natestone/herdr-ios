@@ -112,6 +112,9 @@ struct RouteView: View {
 private struct SplitMain: View {
     @Environment(Navigator.self) private var nav
     @State private var visibility: NavigationSplitViewVisibility = .all
+    /// "over": the sidebar slides over a full-width detail, so opening or
+    /// closing it never resizes the terminal. "beside": the two share the width.
+    @AppStorage("sidebarStyle") private var sidebarStyle = "over"
 
     var body: some View {
         @Bindable var nav = nav
@@ -130,7 +133,18 @@ private struct SplitMain: View {
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
             }
         }
-        .navigationSplitViewStyle(.balanced)
+        .modifier(SidebarStyle(over: sidebarStyle == "over"))
+    }
+}
+
+private struct SidebarStyle: ViewModifier {
+    var over: Bool
+    func body(content: Content) -> some View {
+        if over {
+            content.navigationSplitViewStyle(.prominentDetail)
+        } else {
+            content.navigationSplitViewStyle(.balanced)
+        }
     }
 }
 
