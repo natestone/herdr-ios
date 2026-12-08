@@ -575,6 +575,9 @@ private struct ChatComposer: View {
     @Environment(AppStore.self) private var store
     @State private var draft = ""
     @State private var sending = false
+    @State private var dictation = Dictation()
+    /// What was in the box when the current recording began; speech is added after it.
+    @State private var dictationBase = ""
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -587,7 +590,21 @@ private struct ChatComposer: View {
                     .accessibilityIdentifier("composer")
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
-                if working && draft.isEmpty {
+                Button {
+                    if dictation.recording { dictation.stop() } else {
+                        dictationBase = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        focused = false
+                        dictation.start()
+                    }
+                } label: {
+                    Image(systemName: dictation.recording ? "stop.fill" : "mic").font(.system(size: 16, weight: .semibold)).frame(width: 46, height: 46)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(dictation.recording ? HC.blocked : HC.fg)
+                .contentShape(.circle)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(dictation.recording ? "Stop dictation" : "Dictate")
+                if working && draft.isEmpty && !dictation.recording {
                     Button(action: stop) {
                         Image(systemName: "stop.fill").font(.system(size: 15, weight: .bold)).frame(width: 46, height: 46)
                     }
@@ -614,6 +631,14 @@ private struct ChatComposer: View {
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .onChange(of: dictation.text) { _, spoken in
+            guard !spoken.isEmpty else { return }
+            draft = dictationBase.isEmpty ? spoken : dictationBase + " " + spoken
+        }
+        .onChange(of: dictation.error) { _, message in
+            if let message { store.toast("Dictation", body: message, level: "error") }
+        }
+        .onDisappear { dictation.cancel() }
         .onAppear {
             #if DEBUG
             // UI tests: a ready draft, so Send can be tapped with no keyboard up.
@@ -625,6 +650,7 @@ private struct ChatComposer: View {
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }
+        dictation.cancel()
         sending = true
         Task {
             do {

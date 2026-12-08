@@ -120,6 +120,8 @@ final class TerminalController: NSObject, TerminalViewDelegate {
     @ObservationIgnored private var fontSize: CGFloat
     @ObservationIgnored private var viewportIfLoaded: TerminalViewport?
     @ObservationIgnored private var lastDark: Bool?
+    @ObservationIgnored private var keyboardWanted = false
+    @ObservationIgnored private let noKeyboard = UIView(frame: .zero)
 
     /// Settings → "Fit terminals to this screen": every terminal is resized to
     /// the phone's grid as soon as it is live, instead of mirroring the desktop.
@@ -140,6 +142,7 @@ final class TerminalController: NSObject, TerminalViewDelegate {
         v.onLayout = { [weak self] in self?.refit() }
         v.onScrollKey = { [weak self] up in self?.arrow(up ? "A" : "B") }
         viewportIfLoaded = v
+        parkKeyboard()
         installObservers()
         return v
     }
@@ -425,8 +428,33 @@ final class TerminalController: NSObject, TerminalViewDelegate {
 
     func paste() { viewport.term.paste(nil) }
 
-    func showKeyboard() { _ = viewport.term.becomeFirstResponder() }
-    func hideKeyboard() { _ = viewport.term.resignFirstResponder() }
+    func showKeyboard() {
+        let t = viewport.term
+        keyboardWanted = true
+        if t.inputView != nil { t.inputView = nil; t.reloadInputViews() }
+        _ = t.becomeFirstResponder()
+    }
+
+    func hideKeyboard() {
+        keyboardWanted = false
+        _ = viewport.term.resignFirstResponder()
+        parkKeyboard()
+    }
+
+    /// Unless Settings says a tap opens the keyboard, the terminal keeps an
+    /// empty input view: it can still take focus (copy menu, hardware keys)
+    /// but the software keyboard only comes up from the keyboard button.
+    private func parkKeyboard() {
+        guard let t = viewportIfLoaded?.term, !keyboardWanted else { return }
+        let tapOpens = UserDefaults.standard.bool(forKey: "terminalTapOpensKeyboard")
+        if tapOpens, t.inputView != nil {
+            t.inputView = nil
+            t.reloadInputViews()
+        } else if !tapOpens, t.inputView !== noKeyboard {
+            t.inputView = noKeyboard
+            t.reloadInputViews()
+        }
+    }
 
     // MARK: Appearance
 
@@ -475,13 +503,18 @@ final class TerminalController: NSObject, TerminalViewDelegate {
         let nc = NotificationCenter.default
         observers.tokens.append(nc.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.viewportIfLoaded?.term.isFirstResponder == true else { return }
+                guard let self, let t = self.viewportIfLoaded?.term, t.isFirstResponder, t.inputView == nil else { return }
                 self.keyboardVisible = true
                 self.followCaretUntil = .now + 1
             }
         })
         observers.tokens.append(nc.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.keyboardVisible = false }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.keyboardVisible = false
+                self.keyboardWanted = false
+                self.parkKeyboard()
+            }
         })
         observers.tokens.append(nc.addObserver(forName: .terminalViewControlModifierReset, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { if self?.ctrlLatched == true { self?.ctrlLatched = false } }
@@ -724,7 +757,10 @@ final class WheelScroller: NSObject, UIGestureRecognizerDelegate {
         case .changed:
             remainder += g.translation(in: term).y
             g.setTranslation(.zero, in: term)
-            let step = max(viewport.cell.height, 8)
+            let row0 = max(viewport.cell.height, 8)
+            // Settings → Scroll speed: lines sent per row of finger travel.
+            let speed = UserDefaults.standard.object(forKey: "terminalScrollSpeed") as? Double ?? 2
+            let step = row0 / CGFloat(min(max(speed, 1), 8))
             let lines = Int(remainder / step)
             guard lines != 0 else { return }
             remainder -= CGFloat(lines) * step
@@ -732,8 +768,8 @@ final class WheelScroller: NSObject, UIGestureRecognizerDelegate {
             let up = lines > 0      // finger moves down: show earlier output
             let p = g.location(in: term)
             let col = min(max(Int(p.x / max(viewport.cell.width, 1)), 0), max(t.cols - 1, 0))
-            let row = min(max(Int(p.y / step), 0), max(t.rows - 1, 0))
-            for _ in 0..<min(abs(lines), 12) {
+            let row = min(max(Int(p.y / row0), 0), max(t.rows - 1, 0))
+            for _ in 0..<min(abs(lines), 60) {
                 if t.mouseMode != .off {
                     let flags = t.encodeButton(button: up ? 4 : 5, release: false, shift: false, meta: false, control: false)
                     t.sendEvent(buttonFlags: flags, x: col, y: row)
