@@ -4,6 +4,7 @@ import HerdrKit
 
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
+    @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("terminalFontSize") private var fontSize = 13.0
@@ -22,14 +23,19 @@ struct SettingsView: View {
                                 Text(verbatim: "\(m.user)@\(m.host):\(m.port)").font(HF.mono(11.5)).foregroundStyle(HC.dim)
                             }
                             Spacer()
-                            if m.id == store.activeMachine?.id { ConnectionDot(phase: store.phase) }
+                            if m.id == store.activeMachine?.id, fleet.stores.count > 1 {
+                                Text("On screen").font(HF.ui(12)).foregroundStyle(HC.dim)
+                            }
+                            ConnectionDot(phase: phase(of: m))
                         }
                         .contentShape(.rect)
                         .onTapGesture { editing = m }
                         .swipeActions {
                             Button("Remove", role: .destructive) { store.removeMachine(m.id) }
-                            if m.id != store.activeMachine?.id || store.phase != .connected {
-                                Button("Connect") { store.connect(to: m) }.tint(HC.accent)
+                            if phase(of: m) == .connected {
+                                Button("Disconnect") { (fleet.store(for: m.id) ?? store).disconnect() }.tint(HC.muted)
+                            } else {
+                                Button("Connect") { connect(m) }.tint(HC.accent)
                             }
                         }
                     }
@@ -115,6 +121,15 @@ struct SettingsView: View {
             }
         }
         .presentationDragIndicator(.visible)
+    }
+
+    /// Every machine keeps its own connection; `store` is only the one on screen.
+    private func phase(of m: MachineConfig) -> ConnectionPhase {
+        fleet.store(for: m.id)?.phase ?? (m.id == store.activeMachine?.id ? store.phase : .idle)
+    }
+
+    private func connect(_ m: MachineConfig) {
+        if let s = fleet.store(for: m.id) { s.connect(to: m) } else { store.connect(to: m) }
     }
 
     private var appVersion: String {

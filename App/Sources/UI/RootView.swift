@@ -2,6 +2,7 @@ import SwiftUI
 import HerdrKit
 
 struct RootView: View {
+    @Environment(Fleet.self) private var fleet
     @Environment(AppStore.self) private var store
     @AppStorage("appearance") private var appearance = "system"
 
@@ -11,6 +12,9 @@ struct RootView: View {
     /// reconnects (a banner says what's happening) instead of a blank screen.
     private var stage: Stage {
         if store.machines.isEmpty && store.terminals.isEmpty { return .onboarding }
+        // With several machines, one that is up is enough to show the list;
+        // the others report their own state in the sidebar.
+        if fleet.stores.contains(where: { $0.hello != nil || !$0.terminals.isEmpty }) { return .main }
         let hadSession = store.hello != nil || !store.terminals.isEmpty
         switch store.phase {
         case .connected: return .main
@@ -39,26 +43,38 @@ struct RootView: View {
         .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
         .task {
             #if DEBUG
-            if AppStore.isDemo { store.loadDemo(); return }
+            if AppStore.isDemo { fleet.stores.forEach { $0.loadDemo() }; return }
             #endif
-            if store.phase == .idle, let m = store.activeMachine { store.connect(to: m) }
+            fleet.connectAll()
         }
     }
 
     /// Cheap: no names or pane index, just the attention words.
     private var blockedCount: Int {
-        store.terminals.values.lazy.filter { $0.isLive && $0.parent == nil && store.attention(of: $0.address) == .blocked }.count
+        fleet.stores.reduce(0) { n, s in
+            n + s.terminals.values.lazy.filter { $0.isLive && $0.parent == nil && s.attention(of: $0.address) == .blocked }.count
+        }
     }
 }
 
 // MARK: Toasts
 
 struct ToastOverlay: View {
-    @Environment(AppStore.self) private var store
+    @Environment(Fleet.self) private var fleet
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
             VStack(spacing: 8) {
+                ForEach(fleet.stores, id: \.fleetKey) { store in toasts(of: store) }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .animation(.spring(duration: 0.35), value: fleet.stores.map(\.toasts))
+    }
+
+    /// Alerts from every machine, not only the one on screen.
+    private func toasts(of store: AppStore) -> some View {
                 ForEach(store.toasts.suffix(3)) { toast in
                     ToastCapsule(toast: toast)
                         .transition(.move(edge: .top).combined(with: .opacity))
@@ -68,17 +84,12 @@ struct ToastOverlay: View {
                         }
                         .onTapGesture {
                             withAnimation(.smooth) { store.toasts.removeAll { $0.id == toast.id } }
-                            // An agent alert opens that agent.
-                            if let a = toast.address { store.pendingOpen = a }
+                            // An agent alert opens that agent, on its machine.
+                            if let a = toast.address { fleet.activate(store); store.pendingOpen = a }
                         }
                         .accessibilityAddTraits(toast.address != nil ? .isButton : [])
                         .accessibilityHint(toast.address != nil ? "Opens the agent" : "")
                 }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .animation(.spring(duration: 0.35), value: store.toasts)
     }
 }
 

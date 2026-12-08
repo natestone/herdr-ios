@@ -17,6 +17,16 @@ final class Navigator {
     var newAgentSpace: String?
     var showSettings = false
     var modSheet: ModInfo?
+    /// The machine the path and selection belong to. Addresses repeat across
+    /// machines ("t3" exists on each), so a route alone doesn't say which.
+    var owner: ObjectIdentifier?
+
+    /// Call before opening a route on `store`: routes from another machine are dropped.
+    func use(_ store: AppStore) {
+        guard owner != store.fleetKey else { return }
+        if owner != nil { selection = nil; path = [] }
+        owner = store.fleetKey
+    }
 
     func open(_ r: Route) {
         if split {
@@ -67,6 +77,7 @@ struct MainView: View {
         .onChange(of: store.pendingOpen, initial: true) { _, a in
             guard let a else { return }
             store.pendingOpen = nil
+            nav.use(store)
             nav.showNewAgent = false; nav.showSettings = false; nav.modSheet = nil
             if nav.split ? nav.selection != .terminal(a) : nav.path.last != .terminal(a) { nav.open(.terminal(a)) }
         }
@@ -111,6 +122,7 @@ struct RouteView: View {
 
 private struct SplitMain: View {
     @Environment(Navigator.self) private var nav
+    @Environment(AppStore.self) private var store
     @State private var visibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
@@ -122,7 +134,7 @@ private struct SplitMain: View {
             NavigationStack(path: $nav.path) {
                 Group {
                     if let sel = nav.selection {
-                        RouteView(route: sel).id(sel)
+                        RouteView(route: sel).id(DetailKey(machine: store.fleetKey, route: sel))
                     } else {
                         EmptyDetail()
                     }
@@ -133,6 +145,9 @@ private struct SplitMain: View {
         .navigationSplitViewStyle(.balanced)
     }
 }
+
+/// The same address on two machines is two different screens.
+private struct DetailKey: Hashable { var machine: ObjectIdentifier; var route: Route }
 
 private struct EmptyDetail: View {
     @Environment(Navigator.self) private var nav
@@ -152,43 +167,19 @@ private struct EmptyDetail: View {
 // MARK: Home
 
 struct HomeView: View {
+    @Environment(Fleet.self) private var fleet
     @Environment(AppStore.self) private var store
     @Environment(Navigator.self) private var nav
     var sidebar = false
 
     var body: some View {
-        // One pass over the store's precomputed rows; grouping is O(n).
-        let model = HomeModel(store: store)
+        let many = fleet.stores.count > 1
         ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ConnectionBanner()
-                if model.isEmpty {
-                    EmptyHome()
-                }
-                ForEach(model.sections) { section in
-                    SectionLabel(title: section.title, count: section.rows.count, tint: section.tint)
-                    CardList(items: section.rows, insetSeparator: 42) { item in
-                        Button { nav.open(.terminal(item.row.address)) } label: {
-                            AgentRowView(row: item.row, indent: item.isChild)
-                        }
-                        .buttonStyle(RowButtonStyle(selected: nav.selection == .terminal(item.row.address)))
-                        .contextMenu { AgentMenu(address: item.row.address) }
-                    }
-                }
-                if !model.spaces.isEmpty {
-                    SectionLabel(title: "Spaces", count: model.spaces.count)
-                    CardList(items: model.spaces, insetSeparator: 46) { s in
-                        Button { nav.open(.space(s.id)) } label: { SpaceRowView(item: s) }
-                            .buttonStyle(RowButtonStyle(selected: nav.selection == .space(s.id)))
-                    }
-                }
-                if !model.others.isEmpty {
-                    SectionLabel(title: "Other terminals", count: model.others.count)
-                    CardList(items: model.others, insetSeparator: 42) { t in
-                        Button { nav.open(.terminal(t.address)) } label: { TerminalRowView(record: t) }
-                            .buttonStyle(RowButtonStyle(selected: nav.selection == .terminal(t.address)))
-                    }
+                // Every machine, each with its own sessions; the one on screen is `store`.
+                ForEach(fleet.stores, id: \.fleetKey) { machine in
+                    MachineSection(showHeader: many).environment(machine)
                 }
                 ModCardsSection().id("mods")
                 Color.clear.frame(height: 90)
@@ -196,9 +187,9 @@ struct HomeView: View {
             .padding(.horizontal, 16)
         }
         #if DEBUG
-        .task(id: model.spaces.count) {
+        .task(id: store.spaces.count) {
             // HERDR_DEBUG_SCROLL=mods scrolls home to the mod cards (screenshots).
-            guard ProcessInfo.processInfo.environment["HERDR_DEBUG_SCROLL"] == "mods", !model.spaces.isEmpty else { return }
+            guard ProcessInfo.processInfo.environment["HERDR_DEBUG_SCROLL"] == "mods", !store.spaces.isEmpty else { return }
             try? await Task.sleep(for: .seconds(1))
             proxy.scrollTo("mods", anchor: .top)
         }
@@ -206,8 +197,8 @@ struct HomeView: View {
         }
         .scrollIndicators(.hidden)
         .background(sidebar ? HC.chrome : HC.canvas)
-        .refreshable { await store.refresh() }
-        .navigationTitle(store.machineTitle)
+        .refreshable { for machine in fleet.stores { await machine.refresh() } }
+        .navigationTitle(many ? "Herdr" : store.machineTitle)
         .toolbarTitleDisplayMode(sidebar ? .inline : .large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -215,7 +206,111 @@ struct HomeView: View {
                     .accessibilityLabel("Settings")
             }
         }
-        .safeAreaInset(edge: .bottom) { HomeBottomBar(model: model) }
+        .safeAreaInset(edge: .bottom) { HomeBottomBar(model: HomeModel(store: store)) }
+    }
+}
+
+/// One machine in the home list: its name and connection, then its agents
+/// (Idle folded away by default), spaces and other terminals. The environment's
+/// `AppStore` is this machine's, which may not be the one on screen.
+private struct MachineSection: View {
+    @Environment(Fleet.self) private var fleet
+    @Environment(AppStore.self) private var store
+    @Environment(Navigator.self) private var nav
+    var showHeader: Bool
+    @AppStorage("homeIdleCollapsed") private var idleCollapsed = true
+    @State private var collapsed = false
+
+    var body: some View {
+        // One pass over the store's precomputed rows; grouping is O(n).
+        let model = HomeModel(store: store)
+        let current = fleet.current === store
+        if showHeader { header(model) }
+        if !(showHeader && collapsed) {
+            if !(showHeader && store.phase == .connected) { ConnectionBanner() }
+            if model.isEmpty {
+                if showHeader {
+                    if store.phase == .connected {
+                        Text("No agents running").font(HF.ui(13.5)).foregroundStyle(HC.dim).padding(.horizontal, 6).padding(.top, 10)
+                    }
+                } else {
+                    EmptyHome()
+                }
+            }
+            ForEach(model.sections) { section in
+                let idle = section.title == "Idle"
+                if idle {
+                    Button { withAnimation(.smooth(duration: 0.2)) { idleCollapsed.toggle() } } label: {
+                        HStack(spacing: 0) {
+                            SectionLabel(title: section.title, count: section.rows.count, tint: section.tint)
+                            Image(systemName: idleCollapsed ? "chevron.right" : "chevron.down")
+                                .font(.system(size: 11, weight: .semibold)).foregroundStyle(HC.dim)
+                                .padding(.top, 12).padding(.trailing, 8)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(idleCollapsed ? "Shows idle agents" : "Hides idle agents")
+                } else {
+                    SectionLabel(title: section.title, count: section.rows.count, tint: section.tint)
+                }
+                if !(idle && idleCollapsed) {
+                    CardList(items: section.rows, insetSeparator: 42) { item in
+                        Button { open(.terminal(item.row.address)) } label: {
+                            AgentRowView(row: item.row, indent: item.isChild)
+                        }
+                        .buttonStyle(RowButtonStyle(selected: current && nav.selection == .terminal(item.row.address)))
+                        .contextMenu { AgentMenu(address: item.row.address) }
+                    }
+                }
+            }
+            if !model.spaces.isEmpty {
+                SectionLabel(title: "Spaces", count: model.spaces.count)
+                CardList(items: model.spaces, insetSeparator: 46) { s in
+                    Button { open(.space(s.id)) } label: { SpaceRowView(item: s) }
+                        .buttonStyle(RowButtonStyle(selected: current && nav.selection == .space(s.id)))
+                }
+            }
+            if !model.others.isEmpty {
+                SectionLabel(title: "Other terminals", count: model.others.count)
+                CardList(items: model.others, insetSeparator: 42) { t in
+                    Button { open(.terminal(t.address)) } label: { TerminalRowView(record: t) }
+                        .buttonStyle(RowButtonStyle(selected: current && nav.selection == .terminal(t.address)))
+                }
+            }
+        }
+    }
+
+    /// Opening a session on another machine puts that machine on screen.
+    private func open(_ route: Route) {
+        fleet.activate(store)
+        nav.use(store)
+        nav.open(route)
+    }
+
+    private func header(_ model: HomeModel) -> some View {
+        HStack(spacing: 8) {
+            Button { withAnimation(.smooth(duration: 0.2)) { collapsed.toggle() } } label: {
+                HStack(spacing: 8) {
+                    ConnectionDot(phase: store.phase)
+                    Text(store.machineTitle).font(HF.ui(16.5, .semibold)).foregroundStyle(HC.fg).lineLimit(1)
+                    if model.blocked > 0 {
+                        Text("\(model.blocked) need\(model.blocked == 1 ? "s" : "") you")
+                            .font(HF.ui(12, .semibold)).foregroundStyle(HC.blocked).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(HC.dim)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityHint(collapsed ? "Shows this machine's sessions" : "Hides this machine's sessions")
+        }
+        .padding(.horizontal, 6)
+        .padding(.top, 22)
+        .padding(.bottom, 2)
     }
 }
 
