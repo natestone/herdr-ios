@@ -110,21 +110,24 @@ struct NotificationSection: View {
         testing = true
         let targets = running
         Task {
+            var worked: [String] = []
             var failed: [String] = []
             for m in targets {
                 await push.upload(to: m, force: true)
                 let r = try? await m.exec(argv: ["sh", "-c", #"python3 "$HOME/.config/herdr-ios/herdr-notify.py" --test"#], cwd: nil, on: nil, timeout: 30, input: nil)
-                if r?.code != 0 {
-                    let err = r.map { String(decoding: $0.stderr + $0.stdout, as: UTF8.self) } ?? "Not connected"
-                    failed.append("\(m.machineTitle): \(err.suffix(160))")
+                if r?.code == 0 {
+                    worked.append(m.machineTitle)
+                } else {
+                    let err = r.map { String(decoding: $0.stderr + $0.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) } ?? "Not connected"
+                    failed.append("\(m.machineTitle): \(err.suffix(320))")
                 }
             }
             testing = false
-            if failed.isEmpty {
-                store.toast("Test sent", body: "One from each machine should arrive in a few seconds. Lock the device to see them as notifications.", level: "success")
-            } else {
-                store.toast("Test failed", body: failed.joined(separator: "\n"), level: "error")
+            // One toast per outcome, so a machine that works isn't hidden by one that doesn't.
+            if !worked.isEmpty {
+                store.toast("Test sent from \(worked.joined(separator: ", "))", body: "It should arrive in a few seconds. Lock the device to see it as a notification.", level: "success")
             }
+            for f in failed { store.toast("Test failed", body: f, level: "error", address: nil, duration: 20) }
         }
     }
 }

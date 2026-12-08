@@ -14,7 +14,7 @@ Files (all under ~/.config/herdr-ios):
 Usage: herdr-notify.py            run (as a launchd agent or systemd user service)
        herdr-notify.py --test     send a test notification to every phone
 """
-import base64, glob, json, os, re, subprocess, sys, time
+import base64, glob, json, os, re, shutil, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 DIR = os.path.join(HOME, ".config", "herdr-ios")
@@ -24,6 +24,19 @@ BUSY = {"working", "blocked"}
 
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+# What Apple's refusals mean, in words someone can act on.
+HINTS = {
+    "BadEnvironmentKeyInToken": "the APNs key isn't allowed for this environment. This build of the app gets {env} "
+                                "tokens, so the key must be created with Environment set to \"Sandbox & Production\" "
+                                "(or {env}) at developer.apple.com, Keys",
+    "InvalidProviderToken": "Apple rejected the key: check the Key ID and Team ID, and that the .p8 is the one for that Key ID",
+    "BadDeviceToken": "the device's push token doesn't match the environment; open Herdr on the device while connected to register it again",
+    "Unregistered": "that device no longer has Herdr installed, or notifications were reset; open Herdr on it to register again",
+    "DeviceTokenNotForTopic": "the bundle ID in apns.json isn't the app's bundle ID",
+    "TopicDisallowed": "the APNs key isn't allowed to send to this app's bundle ID",
+}
 
 
 def load(path, default):
@@ -76,11 +89,16 @@ class APNs:
         return self.jwt
 
     def send(self, payload, collapse=None, thread=None):
+        """Push to every registered device. Returns (sent, problems)."""
         devices = [load(p, {}) for p in sorted(glob.glob(os.path.join(DIR, "devices", "*.json")))]
         devices = [d for d in devices if d.get("token")]
         if not devices:
             log("no phones registered yet (open Herdr on the phone while connected)")
-            return
+            return 0, ["no device is registered on this machine yet: open Herdr on the device while connected"]
+        if not shutil.which("curl"):
+            log("curl is not installed; pushes need it")
+            return 0, ["curl is not installed on this machine (on Ubuntu or Debian: sudo apt install curl)"]
+        sent, problems = 0, []
         for d in devices:
             host = "api.sandbox.push.apple.com" if d.get("env") != "production" else "api.push.apple.com"
             cmd = ["curl", "-sS", "--http2", "-o", "-", "-w", "\n%{http_code}", "--max-time", "15",
@@ -94,8 +112,23 @@ class APNs:
             r = subprocess.run(cmd, input=json.dumps(payload).encode(), capture_output=True)
             out = r.stdout.decode(errors="replace").strip().rsplit("\n", 1)
             code = out[-1] if out else "?"
-            if code != "200":
-                log(f"push to {d.get('name') or d['token'][:8]} failed: {code} {out[0] if len(out) > 1 else r.stderr.decode()[:200]}")
+            if code == "200":
+                sent += 1
+                continue
+            name = d.get("name") or d["token"][:8]
+            detail = out[0] if len(out) > 1 else r.stderr.decode(errors="replace")[:200].strip()
+            log(f"push to {name} failed: {code} {detail}")
+            reason = load_reason(detail)
+            env = "Production" if d.get("env") == "production" else "Sandbox"
+            problems.append(f"{name}: " + (HINTS[reason].format(env=env) if reason in HINTS else f"{code} {detail}"))
+        return sent, problems
+
+
+def load_reason(text):
+    try:
+        return json.loads(text).get("reason", "")
+    except Exception:
+        return ""
 
 
 # ---------------------------------------------------------------- herdr
@@ -237,7 +270,12 @@ if __name__ == "__main__":
         a = APNs()
         if not a.ready():
             sys.exit("not set up: ~/.config/herdr-ios/apns.json missing")
-        a.send({"aps": {"alert": {"title": "Herdr", "body": "Notifications from this box work."}, "sound": "default"}})
-        print("sent")
+        try:
+            sent, problems = a.send({"aps": {"alert": {"title": "Herdr", "body": "Notifications from this box work."}, "sound": "default"}})
+        except Exception as e:      # a key that won't load, openssl missing, and the like
+            sys.exit(f"couldn't sign or send the push: {e}")
+        if problems:
+            sys.exit("; ".join(problems))
+        print(f"sent to {sent} device(s)")
     else:
         run()
