@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage("terminalScrollSpeed") private var scrollSpeed = 1.5
     @AppStorage("terminalTapOpensKeyboard") private var tapOpensKeyboard = false
     @AppStorage("composeAlwaysMic") private var alwaysMic = false
+    @AppStorage("dictationEngine") private var dictationEngine = "modern"
     @State private var editing: MachineConfig?
     @State private var confirmForget: MachineConfig?
 
@@ -108,7 +109,11 @@ struct SettingsView: View {
                     }
                     Toggle("Tap a terminal to open the keyboard", isOn: $tapOpensKeyboard)
                     Toggle("Start prompts with the mic", isOn: $alwaysMic)
-                    Text("Scroll speed is how far a drag scrolls in full-screen programs such as Claude Code. With tap turned off, the keyboard only opens from the keyboard button. With the mic turned on, tapping Send prompt starts dictation instead of opening the keyboard.")
+                    Picker("Dictation", selection: $dictationEngine) {
+                        Text("Apple, new engine").tag("modern")
+                        Text("Apple, classic").tag("classic")
+                    }
+                    Text("Scroll speed is how far a drag scrolls in full-screen programs such as Claude Code. With tap turned off, the keyboard only opens from the keyboard button. With the mic turned on, tapping Send prompt starts dictation instead of opening the keyboard. Both dictation engines run on this device; the new one is more accurate and downloads its language model the first time you use it.")
                         .font(HF.ui(12.5)).foregroundStyle(HC.dim)
                 }
 
