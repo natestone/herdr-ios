@@ -154,6 +154,11 @@ private struct SplitMain: View {
             }
         }
         .modifier(SidebarStyle(over: sidebarStyle == "over"))
+        // Opening the sidebar puts the keyboard away, whoever had it (terminal, prompt box, chat).
+        .onChange(of: visibility) { _, now in
+            guard now != .detailOnly else { return }
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
     }
 }
 

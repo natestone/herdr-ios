@@ -85,7 +85,8 @@ final class Dictation {
     /// Stop and ignore anything the engine says from here on.
     func cancel() {
         generation += 1
-        let wasRecording = recording
+        // Go by the microphone itself, not only the flag, so nothing can leave it open.
+        let wasRecording = recording || engine.isRunning
         recording = false
         if wasRecording {
             engine.stop()

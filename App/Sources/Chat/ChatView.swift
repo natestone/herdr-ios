@@ -648,9 +648,10 @@ private struct ChatComposer: View {
     }
 
     private func send() {
+        // Send always ends dictation, even when there is nothing to send yet.
+        dictation.cancel()
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }
-        dictation.cancel()
         sending = true
         Task {
             do {

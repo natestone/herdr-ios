@@ -343,9 +343,10 @@ private struct TerminalBottomBar: View {
     /// Keeps the draft until the text is delivered; on failure it stays in the
     /// field and a toast says so (the phone may be reconnecting).
     private func submit() {
+        // Send always ends dictation, even when there is nothing to send yet.
+        dictation.cancel()
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }
-        dictation.cancel()
         let isAgent = store.terminals[address]?.statusWord != nil
         sending = true
         Task {
