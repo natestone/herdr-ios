@@ -41,6 +41,9 @@ struct MachineForm: View {
     @State private var password = ""
     @State private var portText = ""
     @State private var copied: String?
+    @State private var oneTimePassword = ""
+    @State private var installing = false
+    @State private var installError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -70,7 +73,7 @@ struct MachineForm: View {
             }
             .herdrCard()
 
-            if !machine.usePassword { keySection }
+            if !machine.usePassword { passwordSetupSection; keySection }
 
             Button(action: connect) {
                 Text(isFirstRun ? "Connect" : "Save and connect")
@@ -86,9 +89,69 @@ struct MachineForm: View {
         .onAppear { portText = String(machine.port) }
     }
 
+    /// Log in once with the account's password to put this device's key on the
+    /// machine. The password is used for that one login and never stored.
+    @ViewBuilder private var passwordSetupSection: some View {
+        SectionLabel(title: "Set up with a password")
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Log in once with your password and Herdr adds this device's key to the machine for you. The password isn't saved; after this, the key signs you in.")
+                .font(HF.ui(14)).foregroundStyle(HC.muted)
+            SecureField("Password for \(machine.user.isEmpty ? "the account" : machine.user)", text: $oneTimePassword)
+                .font(HF.ui(15.5)).textContentType(.password)
+                .submitLabel(.go)
+                .onSubmit(installKey)
+                .padding(.horizontal, 12).frame(minHeight: HM.rowHeight)
+                .background(HC.canvas, in: .rect(cornerRadius: 8))
+            if let installError {
+                Text(installError).font(HF.ui(13)).foregroundStyle(HC.blocked)
+            }
+            Button(action: installKey) {
+                HStack(spacing: 8) {
+                    if installing { ProgressView() }
+                    Text(installing ? "Installing key…" : "Install key and connect")
+                }
+                .font(HF.ui(15, .semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+            }
+            .buttonStyle(.glass)
+            .disabled(installing || oneTimePassword.isEmpty || store.publicKeyLine().isEmpty
+                      || machine.host.trimmingCharacters(in: .whitespaces).isEmpty || machine.user.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+        .padding(14)
+        .herdrCard()
+    }
+
+    private func installKey() {
+        guard !installing, !oneTimePassword.isEmpty else { return }
+        let host = machine.host.trimmingCharacters(in: .whitespaces)
+        let user = machine.user.trimmingCharacters(in: .whitespaces)
+        let key = store.publicKeyLine()
+        guard !host.isEmpty, !user.isEmpty, !key.isEmpty else { return }
+        let port = Int(portText) ?? 22
+        let password = oneTimePassword
+        installing = true
+        installError = nil
+        Task {
+            do {
+                try await CitadelTransport.installKey(host: host, port: port, user: user, password: password, publicKey: key)
+                oneTimePassword = ""
+                installing = false
+                connect()
+            } catch {
+                installing = false
+                if let e = error as? HerdrError {
+                    installError = e.hint.map { "\(e.message). \($0.prefix(1).uppercased() + $0.dropFirst())." } ?? e.message
+                } else {
+                    installError = error.localizedDescription
+                }
+            }
+        }
+    }
+
     @ViewBuilder private var keySection: some View {
         let key = store.publicKeyLine()
-        SectionLabel(title: "This device's key")
+        SectionLabel(title: "Or add the key yourself")
         VStack(alignment: .leading, spacing: 12) {
             Text("Add this line to ~/.ssh/authorized_keys on \(machine.label.isEmpty ? "the machine" : machine.label):")
                 .font(HF.ui(14)).foregroundStyle(HC.muted)
