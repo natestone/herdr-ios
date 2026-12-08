@@ -9,7 +9,7 @@ struct SettingsView: View {
     @AppStorage("terminalFontSize") private var fontSize = 13.0
     @AppStorage("sidebarStyle") private var sidebarStyle = "over"
     @AppStorage("terminalAlwaysFit") private var alwaysFit = false
-    @AppStorage("terminalScrollSpeed") private var scrollSpeed = 2.0
+    @AppStorage("terminalScrollSpeed") private var scrollSpeed = 1.5
     @AppStorage("terminalTapOpensKeyboard") private var tapOpensKeyboard = false
     @AppStorage("composeAlwaysMic") private var alwaysMic = false
     @State private var editing: MachineConfig?
@@ -99,11 +99,11 @@ struct SettingsView: View {
                 ModSettingsView()
 
                 Section("Terminal input") {
-                    Stepper(value: $scrollSpeed, in: 1...8, step: 1) {
+                    Stepper(value: $scrollSpeed, in: 0.5...8, step: 0.25) {
                         HStack {
                             Text("Scroll speed")
                             Spacer()
-                            Text("\(Int(scrollSpeed))×").foregroundStyle(HC.muted).monospacedDigit()
+                            Text("\(scrollSpeed.formatted(.number.precision(.fractionLength(0...2))))×").foregroundStyle(HC.muted).monospacedDigit()
                         }
                     }
                     Toggle("Tap a terminal to open the keyboard", isOn: $tapOpensKeyboard)
