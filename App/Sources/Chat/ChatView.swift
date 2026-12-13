@@ -600,20 +600,20 @@ private struct ChatComposer: View {
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
                 Button {
-                    if dictation.recording { dictation.stop() } else {
+                    if dictation.recording { dictation.stop() } else if !dictation.transcribing {
                         dictationBase = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                         focused = false
                         dictation.start()
                     }
                 } label: {
-                    Image(systemName: dictation.recording ? "stop.fill" : "mic").font(.system(size: 16, weight: .semibold)).frame(width: 46, height: 46)
+                    Image(systemName: dictation.recording ? "stop.fill" : (dictation.transcribing ? "ellipsis" : "mic")).font(.system(size: 16, weight: .semibold)).frame(width: 46, height: 46)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(dictation.recording ? HC.blocked : HC.fg)
                 .contentShape(.circle)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel(dictation.recording ? "Stop dictation" : "Dictate")
-                if working && draft.isEmpty && !dictation.recording {
+                if working && draft.isEmpty && !dictation.busy {
                     Button(action: stop) {
                         Image(systemName: "stop.fill").font(.system(size: 15, weight: .bold)).frame(width: 46, height: 46)
                     }
@@ -634,11 +634,12 @@ private struct ChatComposer: View {
                     .foregroundStyle(HC.accentFg)
                     .contentShape(.circle)
                     .glassEffect(.regular.tint(HC.accent).interactive(), in: .circle)
-                    .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(sending || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !dictation.busy))
                     .accessibilityLabel("Send")
                 }
             }
         }
+        .overlay(alignment: .top) { DictationNote(text: dictation.status) }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .onChange(of: dictation.text) { _, spoken in
             guard !spoken.isEmpty else { return }
@@ -657,7 +658,18 @@ private struct ChatComposer: View {
     }
 
     private func send() {
-        // Send always ends dictation, even when there is nothing to send yet.
+        // Send always ends dictation, even when there is nothing to send yet;
+        // words still being transcribed are waited for and sent too.
+        if dictation.busy {
+            Task {
+                await dictation.finish()
+                let spoken = dictation.text
+                if !spoken.isEmpty { draft = dictationBase.isEmpty ? spoken : dictationBase + " " + spoken }
+                dictation.cancel()
+                send()
+            }
+            return
+        }
         dictation.cancel()
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }

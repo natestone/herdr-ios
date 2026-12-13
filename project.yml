@@ -19,6 +19,9 @@ packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.20.0
+  WhisperKit:
+    url: https://github.com/argmaxinc/WhisperKit
+    exactVersion: 1.1.1
 targets:
   Herdr:
     type: application
@@ -38,6 +41,8 @@ targets:
       - package: HerdrKit
       - package: Citadel
       - package: SwiftTerm
+      - package: WhisperKit
+        product: WhisperKit
     entitlements:
       path: App/Herdr.entitlements
       properties:

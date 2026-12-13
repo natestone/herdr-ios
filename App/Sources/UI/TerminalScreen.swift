@@ -259,9 +259,10 @@ private struct TerminalBottomBar: View {
     }
 
     private func micButton() -> some View {
-        glassIcon(dictation.recording ? "stop.fill" : "mic", label: dictation.recording ? "Stop dictation" : "Dictate",
+        glassIcon(dictation.recording ? "stop.fill" : (dictation.transcribing ? "ellipsis" : "mic"),
+                  label: dictation.recording ? "Stop dictation" : (dictation.transcribing ? "Transcribing" : "Dictate"),
                   tint: dictation.recording ? HC.blocked : nil) {
-            if dictation.recording { dictation.stop() } else { startDictation() }
+            if dictation.recording { dictation.stop() } else if !dictation.transcribing { startDictation() }
         }
     }
 
@@ -340,15 +341,27 @@ private struct TerminalBottomBar: View {
             .foregroundStyle(HC.accentFg)
             .contentShape(.circle)
             .glassEffect(.regular.tint(HC.accent).interactive(), in: .circle)
-            .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(sending || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !dictation.busy))
             .accessibilityLabel("Send")
         }
+        .overlay(alignment: .top) { DictationNote(text: dictation.status) }
     }
 
     /// Keeps the draft until the text is delivered; on failure it stays in the
     /// field and a toast says so (the phone may be reconnecting).
     private func submit() {
-        // Send always ends dictation, even when there is nothing to send yet.
+        // Send always ends dictation, even when there is nothing to send yet;
+        // words still being transcribed are waited for and sent too.
+        if dictation.busy {
+            Task {
+                await dictation.finish()
+                let spoken = dictation.text
+                if !spoken.isEmpty { draft = dictationBase.isEmpty ? spoken : dictationBase + " " + spoken }
+                dictation.cancel()
+                submit()
+            }
+            return
+        }
         dictation.cancel()
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }
@@ -456,5 +469,21 @@ struct KeyBar: View {
         .contentShape(.rect(cornerRadius: 10))
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 10))
         .accessibilityLabel(label)
+    }
+}
+
+/// A small line above a compose box while dictation has something to wait for.
+struct DictationNote: View {
+    let text: String?
+    var body: some View {
+        if let text {
+            Text(text)
+                .font(HF.ui(12.5)).foregroundStyle(HC.fg)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .glassEffect(.regular, in: .capsule)
+                .offset(y: -38)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+        }
     }
 }

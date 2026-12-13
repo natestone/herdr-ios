@@ -13,9 +13,33 @@ struct SettingsView: View {
     @AppStorage("terminalScrollSpeed") private var scrollSpeed = 1.5
     @AppStorage("terminalTapOpensKeyboard") private var tapOpensKeyboard = false
     @AppStorage("composeAlwaysMic") private var alwaysMic = false
-    @AppStorage("dictationEngine") private var dictationEngine = "modern"
+    @AppStorage("speechEngine") private var dictationEngine = "whisper"
+    @State private var whisper = WhisperModel.shared
     @State private var editing: MachineConfig?
     @State private var confirmForget: MachineConfig?
+
+    /// The Whisper model: fetch it ahead of the first dictation, or remove it.
+    @ViewBuilder private var whisperRow: some View {
+        switch whisper.state {
+        case .missing:
+            Button("Download the speech model (about 630 MB)") { Task { try? await whisper.load() } }
+        case .downloading(let done):
+            ProgressView(value: done) { Text("Downloading the speech model, \(Int(done * 100))%") }
+        case .preparing:
+            HStack { Text("Getting the speech model ready…"); Spacer(); ProgressView() }
+        case .onDisk, .ready:
+            HStack {
+                Text("Speech model downloaded").foregroundStyle(HC.muted)
+                Spacer()
+                Button("Remove", role: .destructive) { whisper.remove() }
+            }
+        case .failed(let why):
+            VStack(alignment: .leading, spacing: 6) {
+                Text("The speech model could not be loaded: \(why)").font(HF.ui(13)).foregroundStyle(HC.blocked)
+                Button("Try again") { Task { try? await whisper.load() } }
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -117,9 +141,11 @@ struct SettingsView: View {
                     Toggle("Tap a terminal to open the keyboard", isOn: $tapOpensKeyboard)
                     Toggle("Start prompts with the mic", isOn: $alwaysMic)
                     Picker("Dictation", selection: $dictationEngine) {
+                        Text("Whisper, on this device").tag("whisper")
                         Text("Apple, new engine").tag("modern")
                         Text("Apple, classic").tag("classic")
                     }
+                    if dictationEngine == "whisper" { whisperRow }
                     Text("Scroll speed is how far a drag scrolls in full-screen programs such as Claude Code. With tap turned off, the keyboard only opens from the keyboard button. With the mic turned on, tapping Send prompt starts dictation instead of opening the keyboard. Both dictation engines run on this device; the new one is more accurate and downloads its language model the first time you use it.")
                         .font(HF.ui(12.5)).foregroundStyle(HC.dim)
                 }
