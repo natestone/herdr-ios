@@ -177,6 +177,7 @@ class Watcher:
     def __init__(self, apns, cfg):
         self.apns, self.cfg = apns, cfg
         self.recs = {}
+        self.core = None
 
     def snapshot(self, terminals):
         self.recs = {t["address"]: t for t in terminals if t.get("address")}
@@ -201,7 +202,11 @@ class Watcher:
         elif typ == "title":
             rec["title"] = data.get("title", rec.get("title"))
         elif typ == "labels":
+            before = (rec.get("labels") or {}).get("herdr.show")
             rec["labels"] = data.get("labels") or (data.get("record") or {}).get("labels") or rec.get("labels")
+            now = (rec.get("labels") or {}).get("herdr.show")
+            if now and now != before:
+                self.shown(rec, now)
         elif typ in ("finished", "lost"):
             rec["state"] = "finished" if typ == "finished" else rec.get("state")
 
@@ -222,6 +227,29 @@ class Watcher:
             self.push(f"{title} needs you", space, body, info, addr, level="time-sensitive")
         elif before in BUSY and now not in BUSY and now is not None and "done" in on:
             self.push(f"{title} finished", space, rec.get("title") or "Ready for you", info, addr)
+
+    def shown(self, rec, stamp):
+        """An agent asked the app to show a file: the terminal's "herdr.show"
+        label was set to <seconds>:<pid>:<path>. The app opens it by itself
+        while it is connected; this push is for when it is closed."""
+        addr = rec["address"]
+        parts = stamp.split(":", 2)
+        if len(parts) != 3 or not parts[2] or "/" in addr:      # machine/t7 lives on another machine: its own notifier pushes
+            return
+        if self.core is None:
+            try:
+                status = json.loads(subprocess.run([HC, "server", "status", "--json"], capture_output=True, timeout=8).stdout or b"{}")
+                self.core = (status.get("core") or {}).get("id", "")
+            except Exception:
+                self.core = ""
+        path = parts[2]
+        log(f"push {addr}: show {path}")
+        title, space = label(rec)
+        alert = {"title": os.path.basename(path), "body": f"{title} has a file for you. Tap to view it."}
+        if space:
+            alert["subtitle"] = space
+        self.apns.send({"aps": {"alert": alert, "sound": "default", "thread-id": addr},
+                        "herdr": {"t": addr, "show": path, "m": self.core}}, collapse="show-" + addr)
 
     def push(self, title, subtitle, body, info, addr, level="active"):
         log(f"push {addr}: {title}")
@@ -277,20 +305,5 @@ if __name__ == "__main__":
         if problems:
             sys.exit("; ".join(problems))
         print(f"sent to {sent} device(s)")
-    elif "--show" in sys.argv:
-        # herdr-show: tell the phone a file is waiting, for when the app is closed.
-        i = sys.argv.index("--show")
-        path, term = sys.argv[i + 1], (sys.argv[i + 2] if len(sys.argv) > i + 2 else "")
-        a = APNs()
-        if not a.ready():
-            sys.exit(0)
-        core = ""
-        try:
-            status = json.loads(subprocess.run([HC, "server", "status", "--json"], capture_output=True, timeout=8).stdout or b"{}")
-            core = (status.get("core") or {}).get("id", "")
-        except Exception:
-            pass
-        a.send({"aps": {"alert": {"title": os.path.basename(path), "body": "Tap to view the file."}, "sound": "default"},
-                "herdr": {"t": term, "show": path, "m": core}}, collapse="show-" + term)
     else:
         run()

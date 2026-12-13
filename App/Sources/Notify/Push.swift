@@ -119,7 +119,7 @@ final class HerdrAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         let herdr = info["herdr"] as? [String: Any]
-        // "A file is waiting" (herdr-show): open it in the viewer, on the machine that sent it.
+        // "A file is waiting" (a herdr.show label): open it in the viewer, on the machine that sent it.
         if let path = herdr?["show"] as? String, !path.isEmpty {
             let core = herdr?["m"] as? String ?? ""
             await MainActor.run {

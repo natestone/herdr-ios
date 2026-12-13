@@ -6,7 +6,7 @@ import HerdrKit
 /// already has, keeps a copy in the caches folder, and says what to show.
 ///
 /// Files get here three ways: a tapped link or path (terminal, chat), the
-/// `herdr-show` command on the machine (a terminal label the app hears), and
+/// "herdr.show" label an agent sets on its terminal (the app hears it), and
 /// a tapped "file is waiting" notification.
 @MainActor @Observable
 final class FileViewer {
@@ -58,7 +58,7 @@ final class FileViewer {
     func open(path: String, cwd: String? = nil, line: Int? = nil, on store: AppStore, quiet: Bool = false) {
         let path = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
-        // Already showing it: don't flicker (herdr-show plus its notification, a double tap).
+        // Already showing it: don't flicker (the label plus its notification, a double tap).
         if let cur = item, cur.storeKey == store.fleetKey, cur.path == path || cur.remote == path {
             if case .failed = cur.state {} else { if let line { item?.line = line }; return }
         }

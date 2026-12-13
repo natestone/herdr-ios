@@ -715,7 +715,7 @@ final class AppStore {
 
     private func isLooking(_ address: String) -> Bool { sceneActive && visibleTerminal == address }
 
-    /// `herdr-show <file>` on the machine stamps its terminal with a
+    /// An agent that wants a file shown stamps its terminal with a
     /// "herdr.show" label (`<seconds>:<pid>:<path>`); a new stamp opens the
     /// file in the viewer. Stamps this device has already seen are kept, so a
     /// reconnect or a relaunch doesn't reopen old files.
