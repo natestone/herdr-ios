@@ -69,6 +69,7 @@ struct SettingsView: View {
                 }
 
                 NotificationSection()
+                ViewerSection()
 
                 Section("Appearance") {
                     Picker("Theme", selection: $appearance) {

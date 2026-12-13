@@ -53,6 +53,7 @@ final class AppStore {
     var activeMachineID: UUID? { didSet { persistMachines() } }
     var phase: ConnectionPhase = .idle
     var hello: HelloInfo?
+    @ObservationIgnored private var showSeen: [String: String]?
     /// Last stderr from the remote, for the failure screen.
     var diagnostics: String = ""
 
@@ -692,6 +693,7 @@ final class AppStore {
         next.reserveCapacity(records.count)
         for r in records where !r.address.isEmpty { next[r.address] = r }
         if next != terminals { terminals = next }
+        noticeShown(records, snapshot: !alerts)
 
         var tracker = attentionState
         let places = alerts ? paneIndex() : [:]
@@ -712,6 +714,32 @@ final class AppStore {
     }
 
     private func isLooking(_ address: String) -> Bool { sceneActive && visibleTerminal == address }
+
+    /// `herdr-show <file>` on the machine stamps its terminal with a
+    /// "herdr.show" label (`<seconds>:<pid>:<path>`); a new stamp opens the
+    /// file in the viewer. Stamps this device has already seen are kept, so a
+    /// reconnect or a relaunch doesn't reopen old files.
+    private func noticeShown(_ records: [TerminalRecord], snapshot: Bool) {
+        let key = "showSeen." + (pinnedID?.uuidString ?? "default")
+        var seen = showSeen ?? (UserDefaults.standard.dictionary(forKey: key) as? [String: String])
+        let firstEver = seen == nil
+        var known = seen ?? [:]
+        var changed = firstEver
+        for r in records {
+            let stamp = r.labels["herdr.show"] ?? ""
+            guard !stamp.isEmpty, known[r.address] != stamp else { continue }
+            known[r.address] = stamp
+            changed = true
+            let parts = stamp.split(separator: ":", maxSplits: 2).map(String.init)
+            guard !firstEver, parts.count == 3, let at = Double(parts[0]) else { continue }
+            // After being away, only what was shown in the last half hour is still wanted.
+            if snapshot, Date().timeIntervalSince1970 - at > 30 * 60 { continue }
+            FileViewer.shared.open(path: parts[2], on: self)
+        }
+        seen = known
+        showSeen = seen
+        if changed { UserDefaults.standard.set(known, forKey: key) }
+    }
 
     private func markSeenVisible() {
         if let v = visibleTerminal { markSeen(v) }

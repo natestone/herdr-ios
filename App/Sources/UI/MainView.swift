@@ -48,6 +48,7 @@ struct MainView: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.horizontalSizeClass) private var hsc
     @State private var nav = Navigator()
+    @State private var viewer = FileViewer.shared
 
     var body: some View {
         @Bindable var nav = nav
@@ -76,6 +77,11 @@ struct MainView: View {
             }
         }
         .sheet(isPresented: $nav.showSettings) { SettingsView() }
+        // The file viewer: full screen on a phone, or when expanded on iPad
+        // (where it is otherwise a panel over the trailing edge; see SplitMain).
+        .fullScreenCover(isPresented: Binding(get: { viewer.item != nil && (hsc != .regular || viewer.expanded) }, set: { _ in })) {
+            FileViewerView()
+        }
         .sheet(item: $nav.modSheet) { mod in ModFullSheet(mod: mod) }
         .onChange(of: store.pendingOpen, initial: true) { _, a in
             guard let a else { return }
@@ -103,6 +109,9 @@ struct MainView: View {
             else if target == "new" { nav.showNewAgent = true }
             else if store.terminals[target] != nil { nav.open(.terminal(target)) }
             else if let s = store.spaces.first(where: { $0.id == target || store.spaceName($0) == target }) { nav.open(.space(s.id)) }
+        }
+        if let f = env["HERDR_DEBUG_VIEW"], !f.isEmpty {
+            FileViewer.shared.debugShow(URL(fileURLWithPath: f), on: store)
         }
         if let m = env["HERDR_DEBUG_OPEN_MOD"], let mod = ModCatalog.all().first(where: { $0.name == m }) {
             nav.modSheet = mod
@@ -132,6 +141,7 @@ private struct SplitMain: View {
     @Environment(Navigator.self) private var nav
     @Environment(AppStore.self) private var store
     @State private var visibility: NavigationSplitViewVisibility = .all
+    @State private var viewer = FileViewer.shared
     /// "over": the sidebar slides over a full-width detail, so opening or
     /// closing it never resizes the terminal. "beside": the two share the width.
     @AppStorage("sidebarStyle") private var sidebarStyle = "over"
@@ -154,6 +164,20 @@ private struct SplitMain: View {
             }
         }
         .modifier(SidebarStyle(over: sidebarStyle == "over"))
+        // The file viewer slides over the trailing edge, so the terminal keeps its width.
+        .overlay(alignment: .trailing) {
+            if viewer.item != nil, !viewer.expanded {
+                GeometryReader { geo in
+                    FileViewerView(panel: true)
+                        .frame(width: min(max(380, geo.size.width * 0.5), 720))
+                        .overlay(alignment: .leading) { Rectangle().fill(HC.border).frame(width: HM.hairline) }
+                        .shadow(color: .black.opacity(0.25), radius: 18, x: -4)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .transition(.move(edge: .trailing))
+            }
+        }
+        .animation(.smooth(duration: 0.28), value: viewer.item != nil && !viewer.expanded)
         // Opening the sidebar puts the keyboard away, whoever had it (terminal, prompt box, chat).
         .onChange(of: visibility) { _, now in
             guard now != .detailOnly else { return }

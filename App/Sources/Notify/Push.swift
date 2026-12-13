@@ -93,6 +93,7 @@ final class Push {
 /// Registers for pushes and routes taps to the agent they're about.
 final class HerdrAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     @MainActor static weak var store: AppStore?
+    @MainActor static weak var fleet: Fleet?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
@@ -117,7 +118,16 @@ final class HerdrAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
-        guard let t = (info["herdr"] as? [String: Any])?["t"] as? String else { return }
+        let herdr = info["herdr"] as? [String: Any]
+        // "A file is waiting" (herdr-show): open it in the viewer, on the machine that sent it.
+        if let path = herdr?["show"] as? String, !path.isEmpty {
+            let core = herdr?["m"] as? String ?? ""
+            await MainActor.run {
+                if let fleet = Self.fleet { FileViewer.shared.openFromPush(path: path, coreID: core, fleet: fleet) }
+            }
+            return
+        }
+        guard let t = herdr?["t"] as? String else { return }
         await MainActor.run { Self.store?.pendingOpen = t }
     }
 }

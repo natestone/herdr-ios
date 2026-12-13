@@ -106,6 +106,8 @@ final class TerminalController: NSObject, TerminalViewDelegate {
     var ctrlLatched = false { didSet { if viewportIfLoaded?.term.controlModifier != ctrlLatched { viewportIfLoaded?.term.controlModifier = ctrlLatched } } }
     var altLatched = false { didSet { if viewportIfLoaded?.term.metaModifier != altLatched { viewportIfLoaded?.term.metaModifier = altLatched } } }
     private(set) var gridSize: (cols: Int, rows: Int) = (0, 0)
+    /// A file link or something that reads as a path was tapped (path, line).
+    @ObservationIgnored var onOpenFile: ((String, Int?) -> Void)?
 
     @ObservationIgnored private weak var store: AppStore?
     @ObservationIgnored private var stream: TerminalStream?
@@ -141,6 +143,7 @@ final class TerminalController: NSObject, TerminalViewDelegate {
         v.term.terminalDelegate = self
         v.onLayout = { [weak self] in self?.refit() }
         v.onScrollKey = { [weak self] up in self?.arrow(up ? "A" : "B") }
+        v.onTapPath = { [weak self] path, line in self?.onOpenFile?(path, line) }
         viewportIfLoaded = v
         parkKeyboard()
         installObservers()
@@ -547,7 +550,10 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
     var onLayout: (() -> Void)?
     /// A one-finger drag in a full-screen program without mouse support: true = up.
     var onScrollKey: ((Bool) -> Void)? { didSet { wheel.onKey = onScrollKey } }
+    /// A tap landed on a file link or on text that reads as a path (path, line).
+    var onTapPath: ((String, Int?) -> Void)? { didSet { taps.onPath = onTapPath } }
     private let wheel = WheelScroller()
+    private let taps = PathTapper()
     private var cols = 0, rows = 0
     private var userZoomed = false
     private var fitMode = false
@@ -578,6 +584,7 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
         term.changeScrollback(5000)
         addSubview(term)
         wheel.install(on: self)
+        taps.install(on: self)
         applyTheme(dark: traitCollection.userInterfaceStyle != .light)
     }
 
@@ -720,6 +727,51 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
 /// one-finger vertical drag into what a desktop wheel sends: wheel events when
 /// the program asked for the mouse, arrow keys otherwise. A shell's own
 /// scrollback still scrolls natively, and two fingers still pan a zoomed view.
+/// Finds the file path under a tap. It rides along with SwiftTerm's own
+/// taps (web links, focus) without taking them over, and works whether or
+/// not the terminal has focus.
+@MainActor
+final class PathTapper: NSObject, UIGestureRecognizerDelegate {
+    private weak var viewport: TerminalViewport?
+    var onPath: ((String, Int?) -> Void)?
+
+    func install(on viewport: TerminalViewport) {
+        self.viewport = viewport
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        viewport.term.addGestureRecognizer(tap)
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+    @objc private func tapped(_ g: UITapGestureRecognizer) {
+        guard g.state == .ended, let viewport, let onPath else { return }
+        let term = viewport.term
+        let t = term.getTerminal()
+        // The terminal view is itself a scroll view, so a point in it is in
+        // buffer rows (history included), not screen rows.
+        let p = g.location(in: term)
+        let col = min(max(Int(p.x / max(viewport.cell.width, 1)), 0), max(t.cols - 1, 0))
+        let row = max(Int(p.y / max(viewport.cell.height, 1)), 0)
+        // SwiftTerm knows links the program marked and rooted paths (/x, ~/x, ./x).
+        if let link = t.link(at: .buffer(Position(col: col, row: row)), mode: .explicitAndImplicit) {
+            if let hit = FilePathGuess.parse(link) { onPath(hit.path, hit.line) }
+            return      // a web link: SwiftTerm opens it
+        }
+        // Bare relative paths (src/app.py:42, README.md): the word under the finger.
+        let text = t.getText(start: Position(col: 0, row: row), end: Position(col: max(t.cols - 1, 0), row: row))
+        let chars = Array(text)
+        guard col < chars.count else { return }
+        func part(_ c: Character) -> Bool { c.isLetter || c.isNumber || "/._-~+@:%#=".contains(c) }
+        guard part(chars[col]) else { return }
+        var a = col, b = col
+        while a > 0, part(chars[a - 1]) { a -= 1 }
+        while b + 1 < chars.count, part(chars[b + 1]) { b += 1 }
+        if let hit = FilePathGuess.parse(String(chars[a...b])) { onPath(hit.path, hit.line) }
+    }
+}
+
 final class WheelScroller: NSObject, UIGestureRecognizerDelegate {
     private weak var viewport: TerminalViewport?
     private var remainder: CGFloat = 0

@@ -427,6 +427,15 @@ struct ChatMarkdown: View {
             let intent = run.inlinePresentationIntent ?? []
             var t: Text
             if intent.contains(.code) {
+                // Inline code that reads as a path is tappable: it opens in the file viewer.
+                var piece = piece
+                let word = String(piece.characters)
+                if run.link == nil, FilePathGuess.parse(word) != nil, word.contains("/") || word.contains("."),
+                   let q = word.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                   let url = URL(string: "herdr-file://p/" + q) {
+                    piece.link = url
+                    piece.underlineStyle = Text.LineStyle(pattern: .dot, color: HC.dim)
+                }
                 t = Text(piece).font(HF.mono(size - 1.5)).foregroundColor(HC.fg)
             } else {
                 let f = HF.ui(size, intent.contains(.stronglyEmphasized) ? .semibold : weight, italic: intent.contains(.emphasized))

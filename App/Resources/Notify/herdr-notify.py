@@ -277,5 +277,20 @@ if __name__ == "__main__":
         if problems:
             sys.exit("; ".join(problems))
         print(f"sent to {sent} device(s)")
+    elif "--show" in sys.argv:
+        # herdr-show: tell the phone a file is waiting, for when the app is closed.
+        i = sys.argv.index("--show")
+        path, term = sys.argv[i + 1], (sys.argv[i + 2] if len(sys.argv) > i + 2 else "")
+        a = APNs()
+        if not a.ready():
+            sys.exit(0)
+        core = ""
+        try:
+            status = json.loads(subprocess.run([HC, "server", "status", "--json"], capture_output=True, timeout=8).stdout or b"{}")
+            core = (status.get("core") or {}).get("id", "")
+        except Exception:
+            pass
+        a.send({"aps": {"alert": {"title": os.path.basename(path), "body": "Tap to view the file."}, "sound": "default"},
+                "herdr": {"t": term, "show": path, "m": core}}, collapse="show-" + term)
     else:
         run()
