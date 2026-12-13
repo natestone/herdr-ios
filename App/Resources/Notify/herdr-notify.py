@@ -88,9 +88,16 @@ class APNs:
         self.jwt, self.jwt_at = f"{head}.{body}.{b64url(der_to_raw(der))}", time.time()
         return self.jwt
 
-    def send(self, payload, collapse=None, thread=None):
-        """Push to every registered device. Returns (sent, problems)."""
-        devices = [load(p, {}) for p in sorted(glob.glob(os.path.join(DIR, "devices", "*.json")))]
+    def send(self, payload, collapse=None, thread=None, only=None):
+        """Push to every registered device, or just the one whose id is `only`.
+        Returns (sent, problems)."""
+        paths = sorted(glob.glob(os.path.join(DIR, "devices", "*.json")))
+        if only:
+            paths = [p for p in paths if os.path.basename(p) == only + ".json"]
+            if not paths:
+                log(f"device {only[:8]} is not registered here; nothing sent")
+                return 0, []
+        devices = [load(p, {}) for p in paths]
         devices = [d for d in devices if d.get("token")]
         if not devices:
             log("no phones registered yet (open Herdr on the phone while connected)")
@@ -231,7 +238,9 @@ class Watcher:
     def shown(self, rec, stamp):
         """An agent asked the app to show a file: the terminal's "herdr.show"
         label was set to <seconds>:<pid>:<path>. The app opens it by itself
-        while it is connected; this push is for when it is closed."""
+        while it is connected; this push is for when it is closed. It goes
+        only to the device last used on that terminal ("herdr.client" label),
+        or to all of them when no device has claimed it."""
         addr = rec["address"]
         parts = stamp.split(":", 2)
         if len(parts) != 3 or not parts[2] or "/" in addr:      # machine/t7 lives on another machine: its own notifier pushes
@@ -249,7 +258,8 @@ class Watcher:
         if space:
             alert["subtitle"] = space
         self.apns.send({"aps": {"alert": alert, "sound": "default", "thread-id": addr},
-                        "herdr": {"t": addr, "show": path, "m": self.core}}, collapse="show-" + addr)
+                        "herdr": {"t": addr, "show": path, "m": self.core}}, collapse="show-" + addr,
+                       only=(rec.get("labels") or {}).get("herdr.client") or None)
 
     def push(self, title, subtitle, body, info, addr, level="active"):
         log(f"push {addr}: {title}")

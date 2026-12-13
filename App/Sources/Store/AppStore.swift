@@ -68,7 +68,7 @@ final class AppStore {
     var selectedSpaceID: String? { didSet { persistView() } }
     var selectedTabBySpace: [String: String] = [:] { didSet { persistView() } }
     /// Terminal screen currently on screen (marks it seen).
-    var visibleTerminal: String? { didSet { if let v = visibleTerminal { markSeen(v) } } }
+    var visibleTerminal: String? { didSet { if let v = visibleTerminal { markSeen(v); if sceneActive { claim(v) } } } }
 
     /// Toasts (in-app notifications; mods' notify() lands here too).
     struct Toast: Identifiable, Equatable {
@@ -455,6 +455,19 @@ final class AppStore {
         if Self.isDemo { try await demoSend(address, text: text); return }
         #endif
         _ = try await connectedClient().call("terminal.send", ["terminal": .string(address), "text": .string(text)], timeout: 15)
+        claim(address)
+    }
+
+    /// Marks this device as the one last used on a terminal ("herdr.client"
+    /// label), so a file its agent shows opens here and not on every device
+    /// that happens to be connected.
+    func claim(_ address: String) {
+        #if DEBUG
+        if Self.isDemo { return }
+        #endif
+        let me = Push.shared.deviceID
+        guard let rec = terminals[address], rec.labels["herdr.client"] != me, let c = try? connectedClient() else { return }
+        Task { _ = try? await c.call("terminal.label", ["terminal": .string(address), "labels": ["herdr.client": .string(me)]]) }
     }
     func keys(_ address: String, _ keys: [String]) async throws {
         _ = try await connectedClient().call("terminal.keys", ["terminal": .string(address), "keys": .array(keys.map { .string($0) })])
@@ -694,6 +707,7 @@ final class AppStore {
         for r in records where !r.address.isEmpty { next[r.address] = r }
         if next != terminals { terminals = next }
         noticeShown(records, snapshot: !alerts)
+        if !alerts, sceneActive, let v = visibleTerminal { claim(v) }
 
         var tracker = attentionState
         let places = alerts ? paneIndex() : [:]
@@ -734,6 +748,10 @@ final class AppStore {
             guard !firstEver, parts.count == 3, let at = Double(parts[0]) else { continue }
             // After being away, only what was shown in the last half hour is still wanted.
             if snapshot, Date().timeIntervalSince1970 - at > 30 * 60 { continue }
+            // Only the device last used on that terminal opens it; when no
+            // device has claimed the terminal, the one looking at it does.
+            let owner = r.labels["herdr.client"] ?? ""
+            guard owner.isEmpty ? isLooking(r.address) : owner == Push.shared.deviceID else { continue }
             FileViewer.shared.open(path: parts[2], on: self)
         }
         seen = known
@@ -742,7 +760,7 @@ final class AppStore {
     }
 
     private func markSeenVisible() {
-        if let v = visibleTerminal { markSeen(v) }
+        if let v = visibleTerminal { markSeen(v); if sceneActive { claim(v) } }
     }
 
     private func raise(_ alert: AttentionTracker.Alert, for address: String, place: HerdrKit.Layout.PaneLocation?) {
