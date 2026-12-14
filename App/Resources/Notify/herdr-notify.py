@@ -149,6 +149,24 @@ def mac_active(limit=120):
         return False
 
 
+def banner(title, subtitle, body):
+    """A macOS notification for an alert held back from the phone, when the
+    Herdr window is not the one in front (in front, its own toast is enough).
+    Turn off with {"desk_banner": false} once the desktop app posts its own."""
+    if sys.platform != "darwin":
+        return
+    try:
+        front = subprocess.run("lsappinfo info -only name \"$(lsappinfo front)\"", shell=True,
+                               capture_output=True, text=True, timeout=5).stdout
+        if '"Herdr"' in front:
+            return
+        script = ('on run argv\n display notification (item 3 of argv) with title (item 1 of argv) '
+                  'subtitle (item 2 of argv)\nend run')
+        subprocess.run(["osascript", "-e", script, title, subtitle or "Herdr", body or ""], capture_output=True, timeout=10)
+    except Exception:
+        pass
+
+
 def at_desk(cfg):
     """No pushes while the person is at a desktop Herdr. On that Mac this is
     checked directly; other machines are told by its heartbeat (see below).
@@ -312,6 +330,8 @@ class Watcher:
     def push(self, title, subtitle, body, info, addr, level="active"):
         if at_desk(self.cfg):
             log(f"held {addr}: {title} (you are at the desktop app)")
+            if self.cfg.get("desk_banner", True) is not False and mac_active():
+                banner(title, subtitle, body)
             return
         log(f"push {addr}: {title}")
         alert = {"title": title, "body": body}
