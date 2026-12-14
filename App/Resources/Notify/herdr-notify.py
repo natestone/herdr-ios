@@ -14,7 +14,7 @@ Files (all under ~/.config/herdr-ios):
 Usage: herdr-notify.py            run (as a launchd agent or systemd user service)
        herdr-notify.py --test     send a test notification to every phone
 """
-import base64, glob, json, os, re, shutil, subprocess, sys, time
+import base64, glob, json, os, re, shutil, subprocess, sys, threading, time
 
 HOME = os.path.expanduser("~")
 DIR = os.path.join(HOME, ".config", "herdr-ios")
@@ -129,6 +129,54 @@ class APNs:
             env = "Production" if d.get("env") == "production" else "Sandbox"
             problems.append(f"{name}: " + (HINTS[reason].format(env=env) if reason in HINTS else f"{code} {detail}"))
         return sent, problems
+
+
+DESK = os.path.join(DIR, "at-desk")
+
+
+def mac_active(limit=120):
+    """Someone used this Mac's keyboard or mouse in the last `limit` seconds
+    while the Herdr desktop app is open: they can see their agents there."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        out = subprocess.run(["ioreg", "-c", "IOHIDSystem"], capture_output=True, text=True, timeout=5).stdout
+        m = re.search(r'"HIDIdleTime" = (\d+)', out)
+        if not m or int(m.group(1)) / 1e9 > limit:
+            return False
+        return subprocess.run(["pgrep", "-qx", "Herdr"], timeout=5).returncode == 0
+    except Exception:
+        return False
+
+
+def at_desk(cfg):
+    """No pushes while the person is at a desktop Herdr. On that Mac this is
+    checked directly; other machines are told by its heartbeat (see below).
+    Turn off with {"quiet_at_desk": false} in notify.json."""
+    if cfg.get("quiet_at_desk", True) is False:
+        return False
+    if mac_active():
+        return True
+    try:
+        return time.time() - os.path.getmtime(DESK) < 240
+    except OSError:
+        return False
+
+
+def heartbeat():
+    """On a Mac in use, tell the machines its core is connected to that the
+    person is at the desk, so their notifiers stay quiet too."""
+    mark = 'mkdir -p "$HOME/.config/herdr-ios" && touch "$HOME/.config/herdr-ios/at-desk"'
+    while True:
+        try:
+            if mac_active():
+                out = subprocess.run([HC, "ls", "--json"], capture_output=True, timeout=10).stdout
+                for m in json.loads(out or b"{}").get("machines") or []:
+                    if m.get("state") == "connected" and m.get("name"):
+                        subprocess.run([HC, "exec", "--on", m["name"], "sh", "-c", mark], capture_output=True, timeout=20)
+        except Exception:
+            pass
+        time.sleep(90)
 
 
 def load_reason(text):
@@ -262,6 +310,9 @@ class Watcher:
                        only=(rec.get("labels") or {}).get("herdr.client") or None)
 
     def push(self, title, subtitle, body, info, addr, level="active"):
+        if at_desk(self.cfg):
+            log(f"held {addr}: {title} (you are at the desktop app)")
+            return
         log(f"push {addr}: {title}")
         alert = {"title": title, "body": body}
         if subtitle:
@@ -274,6 +325,8 @@ class Watcher:
 
 def run():
     cfg = load(os.path.join(DIR, "notify.json"), {})
+    if sys.platform == "darwin" and cfg.get("quiet_at_desk", True) is not False:
+        threading.Thread(target=heartbeat, daemon=True).start()
     while True:
         apns = APNs()
         if not apns.ready():
