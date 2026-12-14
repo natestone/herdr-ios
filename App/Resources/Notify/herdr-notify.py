@@ -162,7 +162,9 @@ def banner(title, subtitle, body):
             return
         script = ('on run argv\n display notification (item 3 of argv) with title (item 1 of argv) '
                   'subtitle (item 2 of argv)\nend run')
-        subprocess.run(["osascript", "-e", script, title, subtitle or "Herdr", body or ""], capture_output=True, timeout=10)
+        # Lead with the app's name: the alert's own title is the agent's name, which says nothing about where it came from.
+        subprocess.run(["osascript", "-e", script, "Herdr" + (f" · {subtitle}" if subtitle else ""), title, body or ""],
+                       capture_output=True, timeout=10)
     except Exception:
         pass
 
