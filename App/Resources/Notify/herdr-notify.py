@@ -171,6 +171,11 @@ def banner(title, subtitle, body):
     Turn off with {"desk_banner": false} once the desktop app posts its own."""
     if sys.platform != "darwin":
         return
+    # The desktop app posts its own once Settings > Alerts is set to system
+    # notifications, and a click on those goes to the agent. Don't double them.
+    app = load(os.path.join(HOME, ".config", "herdr-app", "settings.json"), {})
+    if isinstance(app, dict) and app.get("notifications") == "system":
+        return
     try:
         front = subprocess.run("lsappinfo info -only name \"$(lsappinfo front)\"", shell=True,
                                capture_output=True, text=True, timeout=5).stdout
