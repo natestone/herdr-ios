@@ -149,6 +149,22 @@ def mac_active(limit=120):
         return False
 
 
+def desktop_show(addr, path):
+    """Opens a shown file in the Herdr desktop app's viewer mod (a tab), when
+    the person is at this Mac. True when the app took it."""
+    app = os.path.join(HOME, ".local/bin/herdr-app")
+    if not (mac_active() and os.path.exists(app)
+            and os.path.exists(os.path.join(HOME, ".config/herdr-app/mods/viewer/main.js"))):
+        return False
+    machine = addr.split("/", 1)[0] if "/" in addr else None
+    args = {"name": os.path.basename(path), "mod": "viewer", "props": {"path": path, "machine": machine, "line": None}}
+    try:
+        r = subprocess.run([app, "do", "tab.new", json.dumps(args)], capture_output=True, timeout=15)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
 def banner(title, subtitle, body):
     """A macOS notification for an alert held back from the phone, when the
     Herdr window is not the one in front (in front, its own toast is enough).
@@ -311,7 +327,12 @@ class Watcher:
         or to all of them when no device has claimed it."""
         addr = rec["address"]
         parts = stamp.split(":", 2)
-        if len(parts) != 3 or not parts[2] or "/" in addr:      # machine/t7 lives on another machine: its own notifier pushes
+        if len(parts) != 3 or not parts[2]:
+            return
+        if desktop_show(addr, parts[2]):
+            log(f"shown {addr}: {parts[2]} (in the desktop app)")
+            return
+        if "/" in addr or at_desk(self.cfg):      # machine/t7 lives on another machine: its own notifier pushes
             return
         if self.core is None:
             try:
