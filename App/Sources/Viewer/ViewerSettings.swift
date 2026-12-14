@@ -72,6 +72,8 @@ struct ViewerSection: View {
         hc label "$HC_TERMINAL_ID" "herdr.show=$(date +%s):$$:$(realpath PATH_TO_FILE)"
 
     The app then fetches that file and opens it in its viewer (images, PDFs, Markdown, HTML, text and code). Use it for figures and reports you produce and when they ask to see a file, not for every file you touch. One file per command.
+
+    When you mention a file they may want to look at (a screenshot, figure, PDF or report), write its full absolute path, for example `/home/me/project/out/plot.png`. In Herdr a full path is a link: clicking or tapping it opens that file in the viewer. A bare file name is not clickable.
     <!-- herdr-show:end -->
     """
 
