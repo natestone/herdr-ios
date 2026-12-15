@@ -488,7 +488,14 @@ final class TerminalController: NSObject, TerminalViewDelegate {
 
     nonisolated func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
         guard let url = URL(string: link), let scheme = url.scheme, ["http", "https", "mailto"].contains(scheme) else { return }
-        MainActor.assumeIsolated { UIApplication.shared.open(url) }
+        MainActor.assumeIsolated {
+            // The same tap may be on a link broken across lines, which this
+            // one is only the first line of: PathTapper opens that one whole.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                if let at = PathTapper.joinedAt, Date().timeIntervalSince(at) < 1 { return }
+                UIApplication.shared.open(url)
+            }
+        }
     }
 
     nonisolated func bell(source: TerminalView) {
@@ -745,6 +752,60 @@ final class PathTapper: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
+    /// When a tap last opened a web link joined across lines.
+    static var joinedAt: Date?
+
+    /// What a program draws beside its text: blanks, and the lines of a box or a quote bar.
+    nonisolated private static func margin(_ c: Character) -> Bool {
+        c == " " || c == "\0" || c.unicodeScalars.allSatisfy { (0x2500...0x259F).contains($0.value) }
+    }
+
+    /// The word at (col, row) carried across the lines a program broke it
+    /// over, or nil when it sits on one line. Only a word longer than any of
+    /// its lines had room for counts: it can't have fit on one, so the break
+    /// is inside it and not between two words.
+    nonisolated static func broken(col: Int, row: Int, cols: Int, line: (Int) -> [Character]) -> String? {
+        func ink(_ l: [Character]) -> Range<Int>? {
+            guard let a = l.firstIndex(where: { !margin($0) }), let b = l.lastIndex(where: { !margin($0) }) else { return nil }
+            return a..<(b + 1)
+        }
+        // A line runs on into the next when it reaches the right edge, give or take a few cells.
+        func full(_ l: [Character]) -> Bool { (l.lastIndex(where: { $0 != " " && $0 != "\0" }) ?? -1) + 5 >= cols }
+        let here = line(row)
+        guard col < here.count, !margin(here[col]), let span = ink(here) else { return nil }
+        var a = col, b = col
+        while a > span.lowerBound, !margin(here[a - 1]) { a -= 1 }
+        while b + 1 < span.upperBound, !margin(here[b + 1]) { b += 1 }
+        var word = String(here[a...b]), room = span.count, joined = false
+
+        var open = b + 1 == span.upperBound && full(here), r = row
+        while open, r - row < 4 {
+            let next = line(r + 1)
+            guard let n = ink(next) else { break }
+            var e = n.lowerBound
+            while e + 1 < n.upperBound, !margin(next[e + 1]) { e += 1 }
+            word += String(next[n.lowerBound...e])
+            joined = true
+            room = max(room, n.count)
+            open = e + 1 == n.upperBound && full(next)
+            r += 1
+        }
+        open = a == span.lowerBound
+        r = row
+        while open, r > 0, row - r < 4 {
+            let prev = line(r - 1)
+            guard full(prev), let n = ink(prev) else { break }
+            var s = n.upperBound - 1
+            while s > n.lowerBound, !margin(prev[s - 1]) { s -= 1 }
+            word = String(prev[s..<n.upperBound]) + word
+            joined = true
+            room = max(room, n.count)
+            open = s == n.lowerBound
+            r -= 1
+        }
+        return joined && word.count > room ? word : nil
+    }
+
     @objc private func tapped(_ g: UITapGestureRecognizer) {
         guard g.state == .ended, let viewport, let onPath else { return }
         let term = viewport.term
@@ -754,6 +815,23 @@ final class PathTapper: NSObject, UIGestureRecognizerDelegate {
         let p = g.location(in: term)
         let col = min(max(Int(p.x / max(viewport.cell.width, 1)), 0), max(t.cols - 1, 0))
         let row = max(Int(p.y / max(viewport.cell.height, 1)), 0)
+        // A link the program broke across lines, as Claude Code does at the
+        // width of its own text: SwiftTerm sees only the line under the finger.
+        if let word = Self.broken(col: col, row: row, cols: t.cols, line: { r in
+            Array(t.getText(start: Position(col: 0, row: r), end: Position(col: max(t.cols - 1, 0), row: r)))
+        }) {
+            if word.contains("://") {
+                let link = word.trimmingCharacters(in: CharacterSet(charactersIn: "`'\"()[]<>")).replacing(/[.,;:!?]+$/, with: "")
+                if let url = URL(string: link), ["http", "https"].contains(url.scheme ?? "") {
+                    Self.joinedAt = Date()
+                    UIApplication.shared.open(url)
+                    return
+                }
+            } else if let hit = FilePathGuess.parse(word) {
+                onPath(hit.path, hit.line)
+                return
+            }
+        }
         // SwiftTerm knows links the program marked and rooted paths (/x, ~/x, ./x).
         if let link = t.link(at: .buffer(Position(col: col, row: row)), mode: .explicitAndImplicit) {
             if let hit = FilePathGuess.parse(link) { onPath(hit.path, hit.line) }
