@@ -159,6 +159,20 @@ def desktop_show(addr, path):
     machine = addr.split("/", 1)[0] if "/" in addr else None
     args = {"name": os.path.basename(path), "mod": "viewer", "props": {"path": path, "machine": machine, "line": None}}
     try:
+        # The tab goes in the space the agent's terminal is in, not the one in
+        # front. When that is another space the person is left where they are.
+        spaces = json.loads(subprocess.run([app, "ls"], capture_output=True, timeout=10).stdout or b"{}").get("spaces") or []
+        for space in spaces:
+            for tab in space.get("tabs") or []:
+                for t in tab.get("terminals") or []:
+                    if addr == t.get("terminal") or addr in (t.get("sub_agents") or []) or any(
+                            isinstance(c, dict) and c.get("terminal") == addr for c in t.get("sub_agents") or []):
+                        args["space"] = space.get("id")
+                        if not space.get("active"):
+                            args["focus"] = False
+    except Exception:
+        pass
+    try:
         r = subprocess.run([app, "do", "tab.new", json.dumps(args)], capture_output=True, timeout=15)
         return r.returncode == 0
     except Exception:
