@@ -49,6 +49,26 @@ struct MainView: View {
     @Environment(\.horizontalSizeClass) private var hsc
     @State private var nav = Navigator()
     @State private var viewer = FileViewer.shared
+    /// A machine whose agents have no note about links yet, or an old one.
+    @State private var noteOffer: NoteOffer?
+    @State private var noteChecked: Set<ObjectIdentifier> = []
+
+    struct NoteOffer { var machine: AppStore; var old: Bool; var key: String }
+
+    /// Once per launch for each machine that connects: when its agents have
+    /// not been told how to write links (or were told an older way), offer to
+    /// write the note. Asked once per machine for each wording.
+    private func offerNote() async {
+        guard !AppStore.isDemoMode else { return }
+        for m in fleet.stores where m.phase == .connected && !noteChecked.contains(m.fleetKey) {
+            noteChecked.insert(m.fleetKey)
+            let key = "agentNote.asked." + (m.pinnedID?.uuidString ?? "default")
+            guard UserDefaults.standard.integer(forKey: key) < AgentNote.version,
+                  let state = await AgentNote.state(on: m), state != .current else { continue }
+            while noteOffer != nil { try? await Task.sleep(for: .seconds(1)) }
+            noteOffer = NoteOffer(machine: m, old: state == .old, key: key)
+        }
+    }
 
     var body: some View {
         @Bindable var nav = nav
@@ -83,6 +103,25 @@ struct MainView: View {
             FileViewerView()
         }
         .sheet(item: $nav.modSheet) { mod in ModFullSheet(mod: mod) }
+        .task(id: fleet.stores.map { "\($0.phase == .connected)" }.joined()) { await offerNote() }
+        .alert(noteOffer.map { $0.old ? "Update the link instructions on \($0.machine.machineTitle)?" : "Tell agents on \($0.machine.machineTitle) how to write links?" } ?? "",
+               isPresented: Binding(get: { noteOffer != nil }, set: { if !$0 { noteOffer = nil } }), presenting: noteOffer) { offer in
+            Button(offer.old ? "Update" : "Write the note") {
+                UserDefaults.standard.set(AgentNote.version, forKey: offer.key)
+                Task {
+                    if let problem = await AgentNote.write(add: true, on: offer.machine) {
+                        store.toast("Note not written", body: "\(offer.machine.machineTitle): \(problem)", level: "error")
+                    } else {
+                        store.toast("Agents know how to write links", body: "On \(offer.machine.machineTitle). New agent sessions pick it up.", level: "success")
+                    }
+                }
+            }
+            Button("Not now", role: .cancel) { UserDefaults.standard.set(AgentNote.version, forKey: offer.key) }
+        } message: { offer in
+            Text(offer.old
+                 ? "This machine has an older version of the note that tells agents how to write links you can tap. Agents following it may write links that don't open."
+                 : "Agents on this machine haven't been told how to write links you can tap (web addresses, and machine:/path for files). This adds a short note to their instructions. You can also do it later in Settings → File viewer.")
+        }
         .onChange(of: store.pendingOpen, initial: true) { _, a in
             guard let a else { return }
             store.pendingOpen = nil
