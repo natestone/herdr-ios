@@ -107,7 +107,7 @@ final class TerminalController: NSObject, TerminalViewDelegate {
     var altLatched = false { didSet { if viewportIfLoaded?.term.metaModifier != altLatched { viewportIfLoaded?.term.metaModifier = altLatched } } }
     private(set) var gridSize: (cols: Int, rows: Int) = (0, 0)
     /// A file link or something that reads as a path was tapped (path, line).
-    @ObservationIgnored var onOpenFile: ((String, Int?) -> Void)?
+    @ObservationIgnored var onOpenLink: ((TappedLink) -> Void)?
 
     @ObservationIgnored private weak var store: AppStore?
     @ObservationIgnored private var stream: TerminalStream?
@@ -143,7 +143,7 @@ final class TerminalController: NSObject, TerminalViewDelegate {
         v.term.terminalDelegate = self
         v.onLayout = { [weak self] in self?.refit() }
         v.onScrollKey = { [weak self] up in self?.arrow(up ? "A" : "B") }
-        v.onTapPath = { [weak self] path, line in self?.onOpenFile?(path, line) }
+        v.onTapLink = { [weak self] link in self?.onOpenLink?(link) }
         viewportIfLoaded = v
         parkKeyboard()
         installObservers()
@@ -486,17 +486,9 @@ final class TerminalController: NSObject, TerminalViewDelegate {
         }
     }
 
-    nonisolated func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        guard let url = URL(string: link), let scheme = url.scheme, ["http", "https", "mailto"].contains(scheme) else { return }
-        MainActor.assumeIsolated {
-            // The same tap may be on a link broken across lines, which this
-            // one is only the first line of: PathTapper opens that one whole.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                if let at = PathTapper.joinedAt, Date().timeIntervalSince(at) < 1 { return }
-                UIApplication.shared.open(url)
-            }
-        }
-    }
+    /// Taps on links are read by PathTapper, which also sees the ones SwiftTerm
+    /// leaves alone on a touch screen (any link the program did not mark).
+    nonisolated func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {}
 
     nonisolated func bell(source: TerminalView) {
         MainActor.assumeIsolated { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
@@ -558,7 +550,7 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
     /// A one-finger drag in a full-screen program without mouse support: true = up.
     var onScrollKey: ((Bool) -> Void)? { didSet { wheel.onKey = onScrollKey } }
     /// A tap landed on a file link or on text that reads as a path (path, line).
-    var onTapPath: ((String, Int?) -> Void)? { didSet { taps.onPath = onTapPath } }
+    var onTapLink: ((TappedLink) -> Void)? { didSet { taps.onLink = onTapLink } }
     private let wheel = WheelScroller()
     private let taps = PathTapper()
     private var cols = 0, rows = 0
@@ -740,7 +732,7 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
 @MainActor
 final class PathTapper: NSObject, UIGestureRecognizerDelegate {
     private weak var viewport: TerminalViewport?
-    var onPath: ((String, Int?) -> Void)?
+    var onLink: ((TappedLink) -> Void)?
 
     func install(on viewport: TerminalViewport) {
         self.viewport = viewport
@@ -751,9 +743,6 @@ final class PathTapper: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
-
-    /// When a tap last opened a web link joined across lines.
-    static var joinedAt: Date?
 
     /// What a program draws beside its text: blanks, and the lines of a box or a quote bar.
     nonisolated private static func margin(_ c: Character) -> Bool {
@@ -807,7 +796,7 @@ final class PathTapper: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
-        guard g.state == .ended, let viewport, let onPath else { return }
+        guard g.state == .ended, let viewport, let onLink else { return }
         let term = viewport.term
         let t = term.getTerminal()
         // The terminal view is itself a scroll view, so a point in it is in
@@ -815,38 +804,28 @@ final class PathTapper: NSObject, UIGestureRecognizerDelegate {
         let p = g.location(in: term)
         let col = min(max(Int(p.x / max(viewport.cell.width, 1)), 0), max(t.cols - 1, 0))
         let row = max(Int(p.y / max(viewport.cell.height, 1)), 0)
+        func line(_ r: Int) -> [Character] {
+            // The end column is not included, so it is one past the last cell.
+            Array(t.getText(start: Position(col: 0, row: r), end: Position(col: t.cols, row: r)))
+        }
         // A link the program broke across lines, as Claude Code does at the
-        // width of its own text: SwiftTerm sees only the line under the finger.
-        if let word = Self.broken(col: col, row: row, cols: t.cols, line: { r in
-            Array(t.getText(start: Position(col: 0, row: r), end: Position(col: max(t.cols - 1, 0), row: r)))
-        }) {
-            if word.contains("://") {
-                let link = word.trimmingCharacters(in: CharacterSet(charactersIn: "`'\"()[]<>")).replacing(/[.,;:!?]+$/, with: "")
-                if let url = URL(string: link), ["http", "https"].contains(url.scheme ?? "") {
-                    Self.joinedAt = Date()
-                    UIApplication.shared.open(url)
-                    return
-                }
-            } else if let hit = FilePathGuess.parse(word) {
-                onPath(hit.path, hit.line)
-                return
-            }
+        // width of its own text.
+        if let word = Self.broken(col: col, row: row, cols: t.cols, line: line), let link = TappedLink.parse(word) {
+            onLink(link)
+            return
         }
-        // SwiftTerm knows links the program marked and rooted paths (/x, ~/x, ./x).
-        if let link = t.link(at: .buffer(Position(col: col, row: row)), mode: .explicitAndImplicit) {
-            if let hit = FilePathGuess.parse(link) { onPath(hit.path, hit.line) }
-            return      // a web link: SwiftTerm opens it
+        // A link the program marked itself (its text need not be the address).
+        if let marked = t.link(at: .buffer(Position(col: col, row: row)), mode: .explicitOnly), let link = TappedLink.parse(marked) {
+            onLink(link)
+            return
         }
-        // Bare relative paths (src/app.py:42, README.md): the word under the finger.
-        let text = t.getText(start: Position(col: 0, row: row), end: Position(col: max(t.cols - 1, 0), row: row))
-        let chars = Array(text)
-        guard col < chars.count else { return }
-        func part(_ c: Character) -> Bool { c.isLetter || c.isNumber || "/._-~+@:%#=".contains(c) }
-        guard part(chars[col]) else { return }
+        // The word under the finger: a web address, machine:/path, or a path.
+        let chars = line(row)
+        guard col < chars.count, !Self.margin(chars[col]) else { return }
         var a = col, b = col
-        while a > 0, part(chars[a - 1]) { a -= 1 }
-        while b + 1 < chars.count, part(chars[b + 1]) { b += 1 }
-        if let hit = FilePathGuess.parse(String(chars[a...b])) { onPath(hit.path, hit.line) }
+        while a > 0, !Self.margin(chars[a - 1]) { a -= 1 }
+        while b + 1 < chars.count, !Self.margin(chars[b + 1]) { b += 1 }
+        if let link = TappedLink.parse(String(chars[a...b])) { onLink(link) }
     }
 }
 

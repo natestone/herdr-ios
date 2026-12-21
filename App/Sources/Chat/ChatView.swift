@@ -430,17 +430,25 @@ struct ChatMarkdown: View {
                 // Inline code that reads as a path is tappable: it opens in the file viewer.
                 var piece = piece
                 let word = String(piece.characters)
-                if run.link == nil, FilePathGuess.parse(word) != nil, word.contains("/") || word.contains("."),
-                   let q = word.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-                   let url = URL(string: "herdr-file://p/" + q) {
+                if run.link == nil, word.contains("/") || word.contains("."),
+                   let url = TappedLink.parse(word)?.url {
                     piece.link = url
                     piece.underlineStyle = Text.LineStyle(pattern: .dot, color: HC.dim)
                 }
                 t = Text(piece).font(HF.mono(size - 1.5)).foregroundColor(HC.fg)
             } else {
                 let f = HF.ui(size, intent.contains(.stronglyEmphasized) ? .semibold : weight, italic: intent.contains(.emphasized))
-                t = Text(piece).font(f)
-                if run.link != nil { t = t.foregroundColor(HC.accent) }
+                if run.link != nil {
+                    t = Text(piece).font(f).foregroundColor(HC.accent)
+                } else {
+                    // Web addresses and file paths written out in the text are links too.
+                    t = Text("")
+                    let marked = TappedLink.linkify(piece)
+                    for part in marked.runs {
+                        let bit = Text(AttributedString(marked[part.range])).font(f)
+                        t = Text("\(t)\(part.link != nil ? bit.foregroundColor(HC.accent) : bit)")
+                    }
+                }
             }
             out = Text("\(out)\(t)")
         }

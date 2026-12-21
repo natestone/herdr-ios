@@ -117,6 +117,19 @@ enum DemoData {
         let green = "\(e)32m", yellow = "\(e)33m", blue = "\(e)34m", cyan = "\(e)36m", red = "\(e)31m"
         var s = "\(e)H\(e)2J"
         func line(_ t: String = "") { s += t + "\r\n" }
+        // HERDR_DEMO_LINKS=1: links to tap at the top of the screen, each
+        // filling its row (web, file on a machine, and a web link broken across two rows).
+        if ProcessInfo.processInfo.environment["HERDR_DEMO_LINKS"] == "1" {
+            line()
+            line("https://example.com/herdr/" + String(repeating: "a", count: 70) + "/page.html")
+            line()
+            line("my-box:/home/dev/out/" + String(repeating: "s", count: 70) + "/shot_2.png")
+            line()
+            let head = "  see https://example.com/broken/"
+            line(head + String(repeating: "b", count: max(cols - head.count, 1)))
+            line("  " + String(repeating: "c", count: 80) + "/end.html. Then more words")
+            line()
+        }
         func box(_ title: String, _ body: [String]) {
             let w = min(cols - 2, 120)
             line("\(dim)╭\(String(repeating: "─", count: w))╮\(reset)")

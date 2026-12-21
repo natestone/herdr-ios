@@ -41,6 +41,8 @@ final class FileViewer {
     var expanded = false
 
     @ObservationIgnored private var stores: [ObjectIdentifier: AppStore] = [:]
+    /// What each machine calls itself (`hostname -s`), asked once per launch.
+    @ObservationIgnored private var hostNames: [ObjectIdentifier: String] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private let root: URL
 
@@ -117,10 +119,10 @@ final class FileViewer {
     #endif
 
     /// A link tapped inside the file on screen: relative paths start at that file's folder.
-    func openLinked(path: String, line: Int?, quiet: Bool) {
+    func openLinked(_ link: TappedLink) {
         guard let cur = item, let store = stores[cur.storeKey] else { return }
         let base = cur.remote.map { ($0 as NSString).deletingLastPathComponent } ?? cur.cwd
-        open(path: path, cwd: base, line: line, on: store, quiet: quiet)
+        open(link, cwd: base, from: store)
     }
 
     func reload() {
@@ -132,6 +134,31 @@ final class FileViewer {
     func show(_ earlier: Item) {
         guard let store = stores[earlier.storeKey] else { return }
         open(path: earlier.remote ?? earlier.path, cwd: earlier.cwd, line: earlier.line, on: store)
+    }
+
+    /// The machine a link names: by the label or address it was saved under,
+    /// or by its own host name. `store` when none answers to it, since a link
+    /// nearly always points at the machine it was printed on.
+    func machine(named host: String, near store: AppStore) async -> AppStore {
+        func short(_ s: String) -> String { String(s.lowercased().split(separator: ".").first ?? "") }
+        let all = HerdrAppDelegate.fleet?.stores ?? [store]
+        let want = short(host)
+        let asked = host.lowercased()
+        for s in all {
+            let pinned = s.machines.first { $0.id == s.pinnedID }
+            guard let c = pinned ?? (all.count == 1 ? s.machines.first : nil) else { continue }
+            if c.host.lowercased() == asked || c.label.lowercased() == asked || short(c.label) == want { return s }
+            let numeric = c.host.allSatisfy { $0.isNumber || $0 == "." || $0 == ":" }
+            if !numeric, short(c.host) == want { return s }
+        }
+        if let known = hostNames[store.fleetKey], known == want { return store }
+        for s in [store] + all.filter({ $0 !== store }) where hostNames[s.fleetKey] == nil && s.phase == .connected {
+            if let r = try? await s.exec(argv: ["hostname", "-s"], cwd: nil, on: nil, timeout: 6, input: nil), r.code == 0 {
+                hostNames[s.fleetKey] = short(String(decoding: r.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            if hostNames[s.fleetKey] == want { return s }
+        }
+        return all.first { hostNames[$0.fleetKey] == want } ?? store
     }
 
     func close() {

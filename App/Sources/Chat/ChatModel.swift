@@ -237,7 +237,10 @@ extension ChatModel {
             .result(id: "e", isError: false, output: "Updated"),
             .tool(id: "f", name: "Bash", summary: "Type-check the project", detail: "npx tsc --noEmit", at: nil),
         ]
-        rebuild()
+if ProcessInfo.processInfo.environment["HERDR_DEMO_LINKS"] == "1" {
+            entries.append(.text("Saved the screenshot and the report:\n\nmy-box:/home/dev/out/shot_2.png\n\nThe ticket is at https://example.com/browse/MD-10893. Also see /home/dev/out/report.md and `src/app.py`."))
+        }
+                rebuild()
         phase = .ready
         demoObserver = NotificationCenter.default.addObserver(forName: Self.demoNote, object: nil, queue: .main) { [weak self] n in
             guard let add = n.userInfo?["entries"] as? [ChatEntry], n.userInfo?["address"] as? String == self?.address else { return }

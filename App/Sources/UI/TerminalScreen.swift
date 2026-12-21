@@ -34,10 +34,10 @@ struct TerminalScreen: View {
                 ToolbarItem(placement: .topBarTrailing) { TerminalMenu(controller: controller, address: address) }
             }
             .onAppear {
-                controller.onOpenFile = { [weak store] path, line in
+                controller.onOpenLink = { [weak store] link in
                     guard let store else { return }
-                    // A tapped word is only a guess: the viewer opens if the file is really there.
-                    FileViewer.shared.open(path: path, cwd: store.terminals[address]?.cwd, line: line, on: store, quiet: true)
+                    // A bare word is only a guess: the viewer opens if the file is really there.
+                    FileViewer.shared.open(link, cwd: store.terminals[address]?.cwd, from: store)
                 }
                 controller.appear(store: store)
                 store.visibleTerminal = address

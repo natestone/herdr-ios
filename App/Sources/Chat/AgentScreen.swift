@@ -42,8 +42,8 @@ private struct ChatScreen: View {
         ChatView(address: address)
             // Links to files (and inline code that reads as a path) open in the viewer.
             .environment(\.openURL, OpenURLAction { url in
-                guard let hit = FilePathGuess.file(from: url) else { return .systemAction }
-                FileViewer.shared.open(path: hit.path, cwd: store.terminals[address]?.cwd, line: hit.line, on: store, quiet: hit.guess)
+                guard let link = TappedLink(url: url) else { return .systemAction }
+                FileViewer.shared.open(link, cwd: store.terminals[address]?.cwd, from: store)
                 return .handled
             })
             .navigationBarTitleDisplayMode(.inline)

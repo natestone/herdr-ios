@@ -22,8 +22,8 @@ struct FileViewerView: View {
         .background(HC.background)
         // Links inside a Markdown file lead to other files on the same machine.
         .environment(\.openURL, OpenURLAction { url in
-            guard let hit = FilePathGuess.file(from: url) else { return .systemAction }
-            viewer.openLinked(path: hit.path, line: hit.line, quiet: hit.guess)
+            guard let link = TappedLink(url: url) else { return .systemAction }
+            viewer.openLinked(link)
             return .handled
         })
     }

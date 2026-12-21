@@ -348,6 +348,11 @@ class Watcher:
         parts = stamp.split(":", 2)
         if len(parts) != 3 or not parts[2]:
             return
+        # Off unless {"show_files": true} is in notify.json: a file that opens
+        # by itself lands at the wrong moment. Links in the text are opened
+        # when the person wants them.
+        if not self.cfg.get("show_files", False):
+            return
         if desktop_show(addr, parts[2]):
             log(f"shown {addr}: {parts[2]} (in the desktop app)")
             return

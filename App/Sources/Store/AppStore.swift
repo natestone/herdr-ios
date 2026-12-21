@@ -752,6 +752,9 @@ final class AppStore {
             // device has claimed the terminal, the one looking at it does.
             let owner = r.labels["herdr.client"] ?? ""
             guard owner.isEmpty ? isLooking(r.address) : owner == Push.shared.deviceID else { continue }
+            // Off unless asked for in Settings: a file opening by itself lands
+            // at the wrong moment. Links in the text are opened when wanted.
+            guard UserDefaults.standard.bool(forKey: "viewerAutoOpen") else { continue }
             FileViewer.shared.open(path: parts[2], on: self)
         }
         seen = known
