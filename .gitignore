@@ -19,3 +19,4 @@ App/Resources/Mods/*
 docs/private/
 App/Herdr.entitlements
 __pycache__/
+Config/Devices.txt

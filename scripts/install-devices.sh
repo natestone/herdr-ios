@@ -1,8 +1,11 @@
 #!/bin/bash
 # Builds the production (ad hoc) app and installs it on our devices.
 #
-#   scripts/install-devices.sh            the usual devices
+#   scripts/install-devices.sh            the devices listed in Config/Devices.txt
 #   scripts/install-devices.sh <id> ...   these devices instead
+#
+# The devices must be registered with your Apple developer team: an ad hoc
+# build only installs on the devices in its provisioning profile.
 #
 # The version (1.1.0) is MARKETING_VERSION in project.yml: raise it by hand
 # for a change worth naming. The build number is the number of commits on the
@@ -13,11 +16,14 @@ cd "$(dirname "$0")/.."
 
 DEVICES=("$@")
 if [ ${#DEVICES[@]} -eq 0 ]; then
-  DEVICES=(
-    00008160-000A69AC0CD0000A   # iPhone Duo
-    00008112-000E659E36C1A01E   # iPad Air
-  )
+  # Config/Devices.txt (yours, not in git): one device identifier per line, # for notes.
+  [ -f Config/Devices.txt ] || { echo "List your devices in Config/Devices.txt (see xcrun devicectl list devices), or pass them as arguments." >&2; exit 1; }
+  while read -r id _; do
+    case "$id" in ""|\#*) ;; *) DEVICES+=("$id");; esac
+  done < Config/Devices.txt
 fi
+TEAM=$(sed -n 's/^DEVELOPMENT_TEAM *= *//p' Config/Local.xcconfig | head -1)
+[ -n "$TEAM" ] || { echo "Set DEVELOPMENT_TEAM in Config/Local.xcconfig (see Config/Local.example.xcconfig)." >&2; exit 1; }
 
 if [ -n "$(git status --porcelain -- App Packages project.yml)" ]; then
   echo "Uncommitted changes: commit first, so the build number names a commit." >&2
@@ -39,7 +45,7 @@ cat > build/ExportAdHoc.plist <<PLIST
 <plist version="1.0"><dict>
   <key>method</key><string>release-testing</string>
   <key>signingStyle</key><string>automatic</string>
-  <key>teamID</key><string>5MNJM8N9T2</string>
+  <key>teamID</key><string>$TEAM</string>
 </dict></plist>
 PLIST
 xcodebuild -exportArchive -archivePath build/Herdr.xcarchive -exportPath build/adhoc \
