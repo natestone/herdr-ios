@@ -116,6 +116,13 @@ final class TerminalController: NSObject, TerminalViewDelegate {
     @ObservationIgnored private var flushScheduled = false
     @ObservationIgnored private var followCaretUntil: Date = .distantPast
     @ObservationIgnored private var restoreSize: (cols: Int, rows: Int)?
+    /// The phone had the program on its own grid and gave the size up (the app
+    /// went inactive, or the desktop took it back). It takes its grid again
+    /// when the phone is next used, not before: two screens asking for
+    /// different sizes would redraw the program at every keystroke.
+    @ObservationIgnored private var yieldedFit = false
+    /// When this screen last asked for a size; the record still shows the old one for a moment after.
+    @ObservationIgnored private var ownResize = Date.distantPast
     @ObservationIgnored private var active = false
     @ObservationIgnored private var attachTask: Task<Void, Never>?
     @ObservationIgnored private let observers = ObserverBag()
@@ -144,6 +151,7 @@ final class TerminalController: NSObject, TerminalViewDelegate {
         v.onLayout = { [weak self] in self?.refit() }
         v.onScrollKey = { [weak self] up in self?.arrow(up ? "A" : "B") }
         v.onTapLink = { [weak self] link in self?.onOpenLink?(link) }
+        v.onTap = { [weak self] in self?.reclaim() }
         viewportIfLoaded = v
         parkKeyboard()
         installObservers()
@@ -175,6 +183,7 @@ final class TerminalController: NSObject, TerminalViewDelegate {
         stream = nil
         fitToPhone = false
         restoreSize = nil
+        yieldedFit = false
         if case .live = phase { phase = .attaching }
     }
 
@@ -182,14 +191,33 @@ final class TerminalController: NSObject, TerminalViewDelegate {
     /// to run `disappear()`); coming back re-applies the phone grid.
     func setSceneActive(_ on: Bool) {
         stream?.focus(on && active)
-        guard fitToPhone, let s = stream else { return }
-        if on {
-            let g = phoneGrid()
-            setGrid(cols: g.cols, rows: g.rows)
-            s.resize(cols: g.cols, rows: g.rows)
-        } else if let r = restoreSize {
-            s.resize(cols: r.cols, rows: r.rows)
-        }
+        if on { reclaim(); return }
+        guard fitToPhone, let s = stream, let r = restoreSize else { return }
+        resize(s, cols: r.cols, rows: r.rows)
+        yield(cols: r.cols, rows: r.rows)
+    }
+
+    private func resize(_ s: TerminalStream, cols: Int, rows: Int) {
+        ownResize = Date()
+        s.resize(cols: cols, rows: rows)
+    }
+
+    /// The program is at a size that is not the phone's: draw it at that size.
+    /// The grid always matches the program's, or its output lands in the
+    /// wrong cells and the screen turns to scraps of words.
+    private func yield(cols: Int, rows: Int) {
+        yieldedFit = true
+        fitToPhone = false
+        restoreSize = nil
+        setGrid(cols: cols, rows: rows)
+    }
+
+    /// The phone is in use again (the app came forward, a tap, a prompt
+    /// sent, the keyboard): take the phone's grid back if it was given up.
+    func reclaim() {
+        guard yieldedFit else { return }
+        yieldedFit = false
+        if phase == .live, active { setFitToPhone(true) }
     }
 
     /// (Re)attach: reset the emulator, size the grid, attach.
@@ -296,7 +324,24 @@ final class TerminalController: NSObject, TerminalViewDelegate {
 
     /// Desktop resized the program: follow it so our next keystroke doesn't snap it back (SPEC §3).
     func recordSizeChanged(cols: Int, rows: Int) {
-        guard !fitToPhone, cols > 0, rows > 0, (cols, rows) != gridSize else { return }
+        guard cols > 0, rows > 0, (cols, rows) != gridSize else { return }
+        if fitToPhone {
+            // Our own request may not have reached the record yet: look again shortly.
+            if Date().timeIntervalSince(ownResize) < 1.5 {
+                Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(1600))
+                    guard let self, let r = self.store?.terminals[self.address] else { return }
+                    self.recordSizeChanged(cols: r.cols, rows: r.rows)
+                }
+                return
+            }
+            // The desktop took the size back while this screen was fitted to
+            // the phone. Follow it, on a fresh copy of the screen: what was
+            // drawn since at the wrong width can't be put right.
+            yield(cols: cols, rows: rows)
+            if phase == .live { start() }
+            return
+        }
         setGrid(cols: cols, rows: rows)
         stream?.resize(cols: cols, rows: rows)
     }
@@ -310,8 +355,10 @@ final class TerminalController: NSObject, TerminalViewDelegate {
         fitToPhone = on
         if on {
             restoreSize = gridSize
+            yieldedFit = false
             let g = phoneGrid()
             setGrid(cols: g.cols, rows: g.rows)
+            ownResize = Date()
             stream?.resize(cols: g.cols, rows: g.rows)
         } else {
             let r = restoreSize ?? (store?.terminals[address]).map { ($0.cols, $0.rows) } ?? gridSize
@@ -331,11 +378,12 @@ final class TerminalController: NSObject, TerminalViewDelegate {
     /// setting asks for it, and follows rotation, split view and font changes.
     private func refit() {
         guard active, phase == .live, let v = viewportIfLoaded, v.bounds.width > 0 else { return }
-        if alwaysFit && !fitToPhone { setFitToPhone(true); return }
+        if alwaysFit && !fitToPhone && !yieldedFit { setFitToPhone(true); return }
         guard fitToPhone else { return }
         let g = phoneGrid()
         guard g != gridSize else { return }
         setGrid(cols: g.cols, rows: g.rows)
+        ownResize = Date()
         stream?.resize(cols: g.cols, rows: g.rows)
     }
 
@@ -432,6 +480,7 @@ final class TerminalController: NSObject, TerminalViewDelegate {
     func paste() { viewport.term.paste(nil) }
 
     func showKeyboard() {
+        reclaim()
         let t = viewport.term
         keyboardWanted = true
         if t.inputView != nil { t.inputView = nil; t.reloadInputViews() }
@@ -551,6 +600,7 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
     var onScrollKey: ((Bool) -> Void)? { didSet { wheel.onKey = onScrollKey } }
     /// A tap landed on a file link or on text that reads as a path (path, line).
     var onTapLink: ((TappedLink) -> Void)? { didSet { taps.onLink = onTapLink } }
+    var onTap: (() -> Void)? { didSet { taps.onTap = onTap } }
     private let wheel = WheelScroller()
     private let taps = PathTapper()
     private var cols = 0, rows = 0
@@ -733,6 +783,8 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
 final class PathTapper: NSObject, UIGestureRecognizerDelegate {
     private weak var viewport: TerminalViewport?
     var onLink: ((TappedLink) -> Void)?
+    /// Any tap on the terminal, link or not.
+    var onTap: (() -> Void)?
 
     func install(on viewport: TerminalViewport) {
         self.viewport = viewport
@@ -796,7 +848,9 @@ final class PathTapper: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
-        guard g.state == .ended, let viewport, let onLink else { return }
+        guard g.state == .ended, let viewport else { return }
+        onTap?()
+        guard let onLink else { return }
         let term = viewport.term
         let t = term.getTerminal()
         // The terminal view is itself a scroll view, so a point in it is in

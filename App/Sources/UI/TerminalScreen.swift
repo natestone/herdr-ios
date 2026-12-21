@@ -365,6 +365,7 @@ private struct TerminalBottomBar: View {
         dictation.cancel()
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }
+        controller.reclaim()
         let isAgent = store.terminals[address]?.statusWord != nil
         sending = true
         Task {
