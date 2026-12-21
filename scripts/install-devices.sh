@@ -47,11 +47,12 @@ xcodebuild -exportArchive -archivePath build/Herdr.xcarchive -exportPath build/a
 unzip -q build/adhoc/Herdr.ipa -d build/adhoc/x
 
 for d in "${DEVICES[@]}"; do
-  if xcrun devicectl device install app --device "$d" build/adhoc/x/Payload/Herdr.app 2>&1 | grep -q "App installed"; then
+  out=$(xcrun devicectl device install app --device "$d" build/adhoc/x/Payload/Herdr.app 2>&1 || true)
+  if [[ $out == *"App installed"* ]]; then
     seen=$(xcrun devicectl device info apps --device "$d" --bundle-id com.stoneumbrella.herdr 2>/dev/null | awk '/com.stoneumbrella.herdr/ {print $(NF-1), "(" $NF ")"}')
     echo "$d: installed, device reports $seen"
   else
-    echo "$d: NOT installed (locked or out of reach?)"
+    echo "$d: NOT installed: $(echo "$out" | grep -iE "error|could not" | head -1)"
   fi
 done
 echo "Built $VERSION ($BUILD) from $(git rev-parse --short HEAD)"
