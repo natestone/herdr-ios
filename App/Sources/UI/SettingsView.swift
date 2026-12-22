@@ -7,6 +7,8 @@ struct SettingsView: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appearance") private var appearance = "system"
+    /// Off: machines go by the names given here. On: by what each calls itself.
+    @AppStorage("machineOwnNames") private var ownNames = false
     @AppStorage("terminalFontSize") private var fontSize = 13.0
     @AppStorage("sidebarStyle") private var sidebarStyle = "over"
     @AppStorage("terminalAlwaysFit") private var alwaysFit = false
@@ -72,6 +74,7 @@ struct SettingsView: View {
                     Button { editing = MachineConfig(label: "", host: "", user: "") } label: {
                         Label("Add machine", systemImage: "plus")
                     }
+                    Toggle("Use each machine's own name", isOn: $ownNames)
                     if store.phase == .connected {
                         Button("Disconnect", role: .destructive) { store.disconnect() }
                     } else if store.activeMachine != nil {

@@ -275,6 +275,10 @@ final class AppStore {
         return Names.spaceName(s, firstTerminalCwd: first.flatMap { terminals[$0]?.cwd }.flatMap { $0.isEmpty ? nil : $0 }, home: home)
     }
     func tabName(_ t: TabRef, index: Int) -> String { Names.tabName(t, index: index) }
+    /// The space a terminal's pane is in.
+    func space(of address: String) -> SpaceRef? {
+        spaces.first { $0.tabs.contains { $0.panes.contains { $0.terminal == address } } }
+    }
 
     func attention(of address: String) -> Attention {
         let a = attentionState.display(address)

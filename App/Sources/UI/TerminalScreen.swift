@@ -77,14 +77,38 @@ private struct TerminalObservers: View {
 
 // MARK: Title
 
+/// The name of what is on screen. Tapping it lists the other terminals in the
+/// same space, to switch without going back.
 struct TerminalTitle: View {
     @Environment(AppStore.self) private var store
+    @Environment(Navigator.self) private var nav
     let address: String
+    @State private var switching = false
 
     var body: some View {
+        Button { switching = true } label: {
+            HStack(spacing: 8) {
+                name
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(HC.accent)
+                    .frame(width: 26, height: 26)
+                    .background(HC.accent.opacity(0.14), in: .circle)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("switch-terminal")
+        .accessibilityHint("Shows the other terminals in this space")
+        .sheet(isPresented: $switching) {
+            SpaceSwitcher(address: address).environment(store).environment(nav)
+        }
+    }
+
+    private var name: some View {
         let att = store.attention(of: address)
         let rec = store.terminals[address]
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             HStack(spacing: 7) {
                 ProgramIcon(program: store.programKey(of: address), size: 16)
                 Text(store.displayName(of: address))
@@ -98,8 +122,71 @@ struct TerminalTitle: View {
                     .font(HF.ui(11.5)).foregroundStyle(HC.dim).lineLimit(1)
             }
         }
-        .frame(maxWidth: 260)
+        .frame(maxWidth: 230)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The terminals of one space, by tab. Picking one shows it in place of the current one.
+struct SpaceSwitcher: View {
+    let address: String
+    @Environment(AppStore.self) private var store
+    @Environment(Navigator.self) private var nav
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let space = store.space(of: address)
+        let name = space.map { store.spaceName($0) } ?? ""
+        NavigationStack {
+            List {
+                if let space {
+                    // One list, in tab order: a tab usually holds one terminal, which already carries its name.
+                    Section {
+                        ForEach(space.tabs.flatMap { $0.panes.compactMap(\.terminal) }, id: \.self) { row($0) }
+                    }
+                    Section {
+                        Button { go(.space(space.id)) } label: {
+                            Label("All of \(name.isEmpty ? "~" : name)", systemImage: "rectangle.grid.1x2")
+                        }
+                        Button { dismiss(); nav.newAgentSpace = space.id; nav.showNewAgent = true } label: {
+                            Label("New agent here", systemImage: "plus")
+                        }
+                    }
+                } else {
+                    // Not in the layout (a sub-agent, or a terminal started elsewhere): offer every terminal.
+                    ForEach(store.terminals.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }, id: \.self) { row($0) }
+                }
+            }
+            .navigationTitle(space == nil ? store.machineTitle : (name.isEmpty ? "~" : name))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func row(_ addr: String) -> some View {
+        let rec = store.terminals[addr]
+        return Button { go(.terminal(addr)) } label: {
+            HStack(spacing: 10) {
+                ProgramIcon(program: store.programKey(of: addr), size: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(store.displayName(of: addr)).font(HF.ui(15.5, .medium)).foregroundStyle(HC.fg).lineLimit(1)
+                    Text(store.tildePath(rec?.cwd ?? "")).font(HF.ui(12)).foregroundStyle(HC.dim).lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                StatusMark(attention: store.attention(of: addr))
+                Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(HC.accent).opacity(addr == address ? 1 : 0)
+            }
+            .frame(minHeight: 40)
+            .contentShape(.rect)
+        }
+        .accessibilityIdentifier("switch-to-\(addr)")
+    }
+
+    private func go(_ route: Route) {
+        dismiss()
+        if route != .terminal(address) { nav.swap(route) }
     }
 }
 

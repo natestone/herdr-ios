@@ -255,10 +255,16 @@ struct ConnectionDot: View {
 // MARK: Helpers
 
 extension AppStore {
-    /// Display title for the active machine (core name once connected).
+    /// What this machine is called everywhere in the app: the name given to it
+    /// in Settings. With "Use each machine's own name" on, what the machine
+    /// calls itself instead (known once connected).
     var machineTitle: String {
-        if let h = hello, !h.coreName.isEmpty { return h.coreName }
-        return machines.first(where: { $0.id == activeMachineID })?.label ?? machines.first?.label ?? "Herdr"
+        let own = hello?.coreName ?? ""
+        let config = machines.first { $0.id == (pinnedID ?? activeMachineID) } ?? machines.first
+        let given = config?.label.trimmingCharacters(in: .whitespaces) ?? ""
+        if UserDefaults.standard.bool(forKey: "machineOwnNames"), !own.isEmpty { return own }
+        if !given.isEmpty { return given }
+        return own.isEmpty ? "Herdr" : own
     }
 
     var activeMachine: MachineConfig? {

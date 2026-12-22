@@ -37,6 +37,14 @@ final class Navigator {
         }
     }
 
+    /// Show `r` in place of what is on screen, so Back still leads where it did.
+    func swap(_ r: Route) {
+        if split { selection = r; path = [] }
+        else if path.isEmpty { path = [r] }
+        else if path.dropLast().last == r { path.removeLast() }
+        else { path[path.count - 1] = r }
+    }
+
     /// Open a freshly created terminal: under its space on phone so Back goes somewhere sensible.
     func openNew(terminal: String) {
         if split { selection = .terminal(terminal); path = [] } else { path = [.terminal(terminal)] }
